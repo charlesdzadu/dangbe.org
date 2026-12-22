@@ -1,3 +1,4 @@
+import { EnrollmentSwitcher } from '@/components/app/enrollment-switcher';
 import type { Metadata } from 'next';
 import {
   CourseHistory,
@@ -15,14 +16,15 @@ import { app } from '@/i18n/app/fr';
 import { requireRole } from '@/lib/auth/guards';
 import { trackCourses } from '@/lib/progress';
 import { formatDate } from '@/lib/utils/dates';
-import { myEnrollment } from '@/lib/queries/participant';
+import { myEnrollment, participantEnrollments } from '@/lib/queries/participant';
 
 export const metadata: Metadata = { title: app.myPath.title, robots: { index: false } };
 
-export default async function MyPathPage() {
+export default async function MyPathPage({ searchParams }: { searchParams: Promise<{ inscription?: string }> }) {
   const user = await requireRole('PARTICIPANT');
+  const selection = await participantEnrollments(user.id, (await searchParams).inscription);
   const t = app.myPath;
-  const e = await myEnrollment(user.id);
+  const e = await myEnrollment(user.id, selection.id);
   if (!e) {
     return (
       <div className="page">
@@ -51,16 +53,17 @@ export default async function MyPathPage() {
         <StatusBadge kind="enrollmentStatus" value={e.status} />
       </header>
 
+      <EnrollmentSwitcher selection={selection} page="mon-parcours" />
       <section className="panel panel--sand pathway__summary" aria-label="Avancement des cours">
         <TrackingBars summary={summary} />
         <p className="list__sub">
           Vous déclarez votre avancement. Seule l’équipe valide vos preuves. Aucun suivi automatique
           sur les sites externes.
         </p>
-        <TrackingNote cohort={e.cohort} />
+        {!summary.historicalResult && <TrackingNote cohort={e.cohort} />}
       </section>
 
-      <section className="panel pathway__courses" aria-labelledby="my-courses">
+      {!summary.historicalResult && <section className="panel pathway__courses" aria-labelledby="my-courses">
         <div className="page__head">
           <h2 id="my-courses">Mes cours</h2>
           {pilot && <span className="list__sub">Pilote · 3 mois · Environ 7 h par semaine</span>}
@@ -137,9 +140,9 @@ export default async function MyPathPage() {
             certificat payant n’est exigé.
           </p>
         )}
-      </section>
+      </section>}
 
-      {pilot && (
+      {pilot && !summary.historicalResult && (
         <section className="panel">
           <h2>Rencontre mensuelle avec une personnalité</h2>
           <p className="muted">

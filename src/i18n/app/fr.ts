@@ -273,7 +273,7 @@ export const app = {
     certFree: 'certificat gratuit',
     certPaid: 'certificat payant (facultatif)',
     noCert: 'sans certificat',
-    errors: { notFound: 'Introuvable.', notPending: 'Cette preuve n’est pas en attente.', locked: 'Ce cours est déjà validé.', enrollmentClosed: 'Cette inscription n’est plus active.', stale: 'Le parcours a changé. Actualisez la page pour le consulter.' },
+    errors: { notFound: 'Introuvable.', notPending: 'La preuve a changé ou a déjà été examinée. Actualisez la page et vérifiez le lien avant de décider.', locked: 'Ce cours est déjà validé.', enrollmentClosed: 'Cette inscription n’est plus active.', stale: 'Le parcours a changé. Actualisez la page pour le consulter.' },
   },
   validations: {
     title: 'Validations',

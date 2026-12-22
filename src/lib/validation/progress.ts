@@ -1,9 +1,8 @@
+import { isProofUrl } from '../proof-url';
 import { PILOT_MEETINGS } from '../pilot';
 import { z } from 'zod';
 
 export const PROGRESS_STATUSES = ['NOT_STARTED', 'IN_PROGRESS', 'COMPLETED'] as const;
-
-const https = /^https:\/\/\S+$/i;
 
 export const progressSchema = z
   .object({
@@ -13,11 +12,12 @@ export const progressSchema = z
     proofUrl: z.string().trim().max(500, { error: 'tooLong' }).optional(),
   })
   .refine((d) => d.status === 'IN_PROGRESS' || d.progressPercent === undefined, { error: 'range', path: ['progressPercent'] })
-  .refine((d) => d.status !== 'COMPLETED' || (!!d.proofUrl && https.test(d.proofUrl)), { error: 'url', path: ['proofUrl'] });
+  .refine((d) => d.status !== 'COMPLETED' || isProofUrl(d.proofUrl), { error: 'url', path: ['proofUrl'] });
 
 export const validateProofSchema = z
   .object({
     courseProgressId: z.uuid({ error: 'invalid' }),
+    proofVersion: z.string().regex(/^[a-f0-9]{64}$/),
     decision: z.enum(['VALIDATED', 'REJECTED'], { error: 'required' }),
     note: z.string().trim().max(1000, { error: 'tooLong' }).optional(),
   })

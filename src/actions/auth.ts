@@ -6,7 +6,7 @@ import { logActivity } from '@/lib/activity';
 import { loginDestination, requireUser } from '@/lib/auth/guards';
 import { hashPassword, verifyPassword } from '@/lib/auth/password';
 import { createSession, currentSessionToken, destroySession, revokeAllSessions } from '@/lib/auth/session';
-import { RESET_TTL_MS, consumeAuthToken, issueAuthToken, peekAuthToken } from '@/lib/auth/tokens';
+import { RESET_TTL_MS, consumeAuthToken, generateToken, publishAuthToken, peekAuthToken } from '@/lib/auth/tokens';
 import { prisma } from '@/lib/db/prisma';
 import { sendMail } from '@/lib/email/send';
 import { passwordReset } from '@/lib/email/templates/application';
@@ -52,15 +52,13 @@ export async function requestPasswordReset(_prev: ActionResult | undefined, form
   });
   const firstAccess = user?.status === 'INVITED' && user.role === 'PARTICIPANT' && user.enrollments.length > 0;
   if (user && (user.status === 'ACTIVE' || firstAccess)) {
-    const raw = await prisma.$transaction(async (tx) => {
-      const token = await issueAuthToken(tx, user.id, firstAccess ? 'INVITE' : 'PASSWORD_RESET', RESET_TTL_MS);
-      await logActivity(tx, { type: 'PASSWORD_RESET_REQUESTED', actorId: user.id, subjectUserId: user.id });
-      return token;
-    });
+    const raw = generateToken();
+    await logActivity(prisma, { type: 'PASSWORD_RESET_REQUESTED', actorId: user.id, subjectUserId: user.id });
     try {
       const url = `${SITE_URL}/${firstAccess ? 'invitation' : 'reinitialiser'}/${raw}`;
       const mail = passwordReset({ firstName: user.firstName, url, locale: user.locale, expiresMinutes: RESET_TTL_MS / 60000, firstAccess });
       const outcome = await sendMail({ to: { email: user.email, name: `${user.firstName} ${user.lastName}` }, ...mail, tags: [firstAccess ? 'invitation' : 'password-reset'] });
+      await publishAuthToken(user.id, firstAccess ? 'INVITE' : 'PASSWORD_RESET', raw, RESET_TTL_MS);
       await prisma.activityLog.create({ data: { type: 'EMAIL_SENT', subjectUserId: user.id, payload: outcome } });
     } catch (error) {
       await prisma.activityLog.create({ data: { type: 'EMAIL_FAILED', subjectUserId: user.id, payload: { message: String(error) } } });
@@ -86,10 +84,18 @@ async function setPasswordFromLink(purpose: 'INVITE' | 'PASSWORD_RESET', formDat
   const passwordHash = await hashPassword(parsed.data.password);
   const { userId } = token;
   const accepted = await prisma.$transaction(async (tx) => {
+    // Serialize against rotation and status changes while the password is hashed.
+    await tx.$queryRaw`SELECT id FROM users WHERE id = ${userId} FOR UPDATE`;
+    if (purpose === 'INVITE' && token.user.role === 'PARTICIPANT') {
+      const active = await tx.$queryRaw<{ id: string }[]>`
+        SELECT id FROM enrollments WHERE user_id = ${userId} AND status = 'ACTIVE'
+        ORDER BY id LIMIT 1 FOR UPDATE`;
+      if (!active.length) return false;
+    }
     if (!(await consumeAuthToken(tx, token.id))) return false;
     const now = new Date();
     const updated = await tx.user.updateMany({
-      where: { id: userId, status: purpose === 'INVITE' ? 'INVITED' : 'ACTIVE' },
+      where: { id: userId, role: token.user.role, status: purpose === 'INVITE' ? 'INVITED' : 'ACTIVE' },
       data: { passwordHash, status: 'ACTIVE', lastLoginAt: now },
     });
     if (!updated.count) return false;

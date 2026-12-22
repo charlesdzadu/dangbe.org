@@ -22,11 +22,23 @@ export async function participantDetail(enrollmentId: string) {
   });
 }
 
-/** The participant's own current enrollment (the latest that is not dropped). */
-export async function myEnrollment(userId: string) {
+const visible = ['ACTIVE', 'PAUSED', 'COMPLETED'] as const;
+
+/** Prefer the latest active enrollment. Never select another user's or a dropped enrollment. */
+export async function participantEnrollments(userId: string, requested?: string) {
+  const options = await prisma.enrollment.findMany({
+    where: { userId, status: { in: [...visible] } },
+    select: { id: true, status: true, cohort: { select: { name: true } } },
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+  });
+  const selected = options.find(e => e.id === requested) ?? options.find(e => e.status === 'ACTIVE') ?? options[0];
+  return { options, id: selected?.id };
+}
+
+export async function myEnrollment(userId: string, id: string | undefined) {
+  if (!id) return null;
   return prisma.enrollment.findFirst({
-    where: { userId, status: { in: ['ACTIVE', 'PAUSED', 'COMPLETED'] } },
-    orderBy: { createdAt: 'desc' },
+    where: { id, userId, status: { in: [...visible] } },
     include: {
       cohort: { select: { id: true, slug: true, startDate: true, name: true, status: true, pathwayType: true, endDate: true } },
       mentor: { select: { firstName: true, lastName: true } },

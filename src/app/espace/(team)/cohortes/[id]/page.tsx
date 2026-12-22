@@ -77,7 +77,7 @@ export default async function CohortPage({ params }: { params: Promise<{ id: str
                   </span>
                   <span className="list__sub">Dernière déclaration · {e.activity[0] ? formatDate(e.activity[0].createdAt) : app.common.never}</span>
                   <TrackingBars summary={summary} />
-                  {cohort.slug === PILOT_COHORT && <MeetingCount count={e.pilotMeetings} />}
+                  {cohort.slug === PILOT_COHORT && !summary.historicalResult && <MeetingCount count={e.pilotMeetings} />}
                 </div>
                 <div className="list__aside">
                   {summary.pending > 0 ? (

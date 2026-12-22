@@ -4,7 +4,7 @@ import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { parseForm, type ActionResult } from '@/lib/action-result';
 import { requireRole } from '@/lib/auth/guards';
-import { INVITE_TTL_MS, issueAuthToken } from '@/lib/auth/tokens';
+import { INVITE_TTL_MS, generateToken, publishAuthToken } from '@/lib/auth/tokens';
 import { prisma } from '@/lib/db/prisma';
 import { sendMail } from '@/lib/email/send';
 import { invitation, teamInvitation } from '@/lib/email/templates/application';
@@ -21,12 +21,9 @@ export async function inviteTeamMember(_prev: ActionResult | undefined, formData
   const d = parsed.data;
   if (await prisma.user.findUnique({ where: { email: d.email } })) return { ok: false, fieldErrors: { email: ['exists'] } };
 
-  const { user, raw } = await prisma.$transaction(async (tx) => {
-    const user = await tx.user.create({ data: { email: d.email, firstName: d.firstName, lastName: d.lastName, role: d.role, status: 'INVITED' } });
-    const raw = await issueAuthToken(tx, user.id, 'INVITE', INVITE_TTL_MS);
-    return { user, raw };
-  });
-  await sendInvite(admin.id, user.id, () => teamInvitation({ firstName: user.firstName, url: `${SITE_URL}/invitation/${raw}`, role: d.role, expiresDays: DAYS }), user.email, `${user.firstName} ${user.lastName}`);
+  const user = await prisma.user.create({ data: { email: d.email, firstName: d.firstName, lastName: d.lastName, role: d.role, status: 'INVITED' } });
+  const raw = generateToken();
+  await sendInvite(admin.id, user.id, raw, () => teamInvitation({ firstName: user.firstName, url: `${SITE_URL}/invitation/${raw}`, role: d.role, expiresDays: DAYS }), user.email, `${user.firstName} ${user.lastName}`);
   revalidatePath('/espace/utilisateurs');
   redirect('/espace/utilisateurs?invited=1');
 }
@@ -38,15 +35,17 @@ export async function resendInvitation(formData: FormData): Promise<void> {
   if (!parsed.ok) return;
   const user = await prisma.user.findUnique({
     where: { id: parsed.data.userId },
-    include: { enrollments: { include: { cohort: true }, orderBy: { createdAt: 'desc' }, take: 1 } },
+    include: { enrollments: { where: { status: 'ACTIVE' }, include: { cohort: true }, orderBy: { createdAt: 'desc' }, take: 1 } },
   });
   if (!user || user.status !== 'INVITED') return;
-  const raw = await prisma.$transaction((tx) => issueAuthToken(tx, user.id, 'INVITE', INVITE_TTL_MS));
+  if (user.role === 'PARTICIPANT' && !user.enrollments.length) return;
+  const raw = generateToken();
   const url = `${SITE_URL}/invitation/${raw}`;
   const cohortName = user.enrollments[0]?.cohort.name ?? 'cohorte DANGBE';
   await sendInvite(
     admin.id,
     user.id,
+    raw,
     () =>
       user.role === 'PARTICIPANT'
         ? invitation({ firstName: user.firstName, url, locale: user.locale, cohortName, expiresDays: DAYS })
@@ -70,9 +69,10 @@ export async function setUserStatus(formData: FormData): Promise<void> {
   revalidatePath('/espace/utilisateurs');
 }
 
-async function sendInvite(actorId: string, userId: string, build: () => { subject: string; html: string; text: string }, email: string, name: string) {
+async function sendInvite(actorId: string, userId: string, raw: string, build: () => { subject: string; html: string; text: string }, email: string, name: string) {
   try {
     const outcome = await sendMail({ to: { email, name }, ...build(), tags: ['invitation'] });
+    await publishAuthToken(userId, 'INVITE', raw, INVITE_TTL_MS);
     await prisma.activityLog.create({ data: { type: 'INVITE_SENT', actorId, subjectUserId: userId, payload: outcome } });
   } catch (error) {
     await prisma.activityLog.create({ data: { type: 'EMAIL_FAILED', actorId, subjectUserId: userId, payload: { message: String(error) } } });

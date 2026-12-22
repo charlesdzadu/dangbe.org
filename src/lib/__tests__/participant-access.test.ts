@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { requestPasswordReset } from '@/actions/auth';
 
 const mocks = vi.hoisted(() => ({
+  $queryRaw: vi.fn().mockResolvedValue([{ id: 'test' }]),
   user: { findUnique: vi.fn() },
   activityLog: { create: vi.fn() },
   authToken: { updateMany: vi.fn(), create: vi.fn() },
@@ -54,6 +55,17 @@ describe('participant access links', () => {
     expect(mail.text).toContain('30 minutes');
     expect(mail.text).toMatch(/^Bonjour,/);
   });
+
+  it.each(['INVITED', 'ACTIVE'])(
+    'preserves the prior %s link on transport failure',
+    async (status) => {
+      mocks.user.findUnique.mockResolvedValue({ ...account, status });
+      mocks.send.mockRejectedValueOnce(new Error('offline'));
+      expect(await requestPasswordReset(undefined, form)).toEqual({ ok: true });
+      expect(mocks.authToken.updateMany).not.toHaveBeenCalled();
+      expect(mocks.authToken.create).not.toHaveBeenCalled();
+    },
+  );
 
   it.each([
     ['unknown', null],

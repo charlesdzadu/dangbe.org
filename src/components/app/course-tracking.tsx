@@ -1,3 +1,4 @@
+import { proofVersion } from '@/lib/proof-version';
 import type { CSSProperties } from 'react';
 import { ProofDecision } from '@/components/forms/proof-decision';
 import { app } from '@/i18n/app/fr';
@@ -36,7 +37,7 @@ export function TrackingBars({ summary: s }: { summary: CourseTracking }) {
   return (
     <div className="tracking">
       <div className="tracking__line">
-        <strong>Cours obligatoires · {s.hours} h</strong>
+        <strong>{s.historicalResult && 'Bilan de l’ancien parcours · '}Cours obligatoires · {s.hours} h</strong>
         <span className={`badge ${alert ? 'badge--warn' : 'badge--muted'}`}>{s.label}</span>
       </div>
       <div className="tracking__line">
@@ -91,7 +92,7 @@ export function CourseHistory({ rows, canReview = false }: { rows: ProgressRowFu
       </summary>
       <p className="muted">
         Les déclarations sont archivées. L’équipe peut encore examiner les preuves en attente.
-        Les décisions restent sans effet sur le parcours actuel.
+        Chaque décision reste rattachée au cours d’origine.
       </p>
       {previous.map((row) => (
         <div key={row.id} className="list__main">
@@ -118,7 +119,7 @@ export function CourseHistory({ rows, canReview = false }: { rows: ProgressRowFu
             )}
             {row.validationNote && ` · ${row.validationNote}`}
           </span>
-          {canReview && row.validationStatus === 'PENDING' && <ProofDecision id={row.id} />}
+          {canReview && row.validationStatus === 'PENDING' && <ProofDecision id={row.id} version={proofVersion(row)} />}
         </div>
       ))}
     </details>

@@ -1,3 +1,4 @@
+import { proofVersion } from '@/lib/proof-version';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { ProofDecision } from '@/components/forms/proof-decision';
@@ -59,7 +60,7 @@ export default async function ValidationsPage({ searchParams }: { searchParams: 
                     </>
                   ) : null}
                 </span>
-                <ProofDecision id={row.id} />
+                <ProofDecision id={row.id} version={proofVersion(row)} />
               </div>
             </div>
           ))}

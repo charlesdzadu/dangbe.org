@@ -4,7 +4,7 @@ import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { parseForm, type ActionResult } from '@/lib/action-result';
 import { logActivity } from '@/lib/activity';
-import { AdmissionError, enrollByEmail } from '@/lib/admission';
+import { AdmissionError, changeEnrollmentStatus, enrollByEmail } from '@/lib/admission';
 import { requireRole } from '@/lib/auth/guards';
 import { prisma } from '@/lib/db/prisma';
 import { dateOnly } from '@/lib/utils/dates';
@@ -93,13 +93,12 @@ export async function setEnrollmentStatus(formData: FormData): Promise<void> {
   if (!parsed.ok) return;
   const { enrollmentId, status } = parsed.data;
   const enrollment = await prisma.$transaction(async (tx) => {
-    const row = await tx.enrollment.update({
-      where: { id: enrollmentId },
-      data: { status, completedAt: status === 'COMPLETED' ? new Date() : null },
-    });
+    const row = await changeEnrollmentStatus(tx, enrollmentId, status);
     await logActivity(tx, { type: 'ENROLLMENT_STATUS_CHANGED', actorId: actor.id, enrollmentId, subjectUserId: row.userId, payload: { status } });
     return row;
   });
   revalidatePath(`/espace/participants/${enrollmentId}`);
   revalidatePath(`/espace/cohortes/${enrollment.cohortId}`);
+  revalidatePath('/espace/mon-parcours');
+  revalidatePath('/espace/mes-evaluations');
 }

@@ -31,6 +31,7 @@ const pending = {
 function fixture() {
   const write = vi.fn().mockResolvedValue({ id: 'created' });
   const tx = {
+    $queryRaw: vi.fn(),
     cohort: {
       findUnique: vi
         .fn()
@@ -55,6 +56,22 @@ function fixture() {
   return { tx, client: tx as unknown as Prisma.TransactionClient, write };
 }
 
+const assigned = PILOT_COURSES.map((c, sortOrder) => ({
+  course: { slug: c.slug },
+  competency: { slug: c.competency },
+  isRequired: c.isRequired,
+  sortOrder,
+  enrollmentId: 'enrollment',
+  isLegacy: false,
+}));
+const installed = { ...destination, id: 'created', items: assigned };
+const switched = {
+  id: 'pilot',
+  pathwayType: 'SHORT',
+  pathwayTemplateId: installed.id,
+  pathwayTemplate: installed,
+};
+
 describe('pilot synchronization', () => {
   it('counts reviewable proofs before and after archival without writing', async () => {
     const { client, tx, write } = fixture();
@@ -66,7 +83,12 @@ describe('pilot synchronization', () => {
   });
 
   it('creates a dedicated non-default template and never copies proof fields', async () => {
-    const { client, write } = fixture();
+    const { tx, client, write } = fixture();
+    tx.cohort.findUnique
+      .mockResolvedValueOnce({ id: 'pilot', pathwayType: 'SHORT', pathwayTemplate: source })
+      .mockResolvedValue(switched);
+    tx.pathwayTemplate.findUnique.mockResolvedValueOnce(null).mockResolvedValue(installed);
+    tx.courseProgress.findMany.mockResolvedValueOnce([pending]).mockResolvedValue(assigned);
     await syncPilot(client);
     expect(write.mock.calls[0]?.[0]).toMatchObject({
       data: { slug: PILOT_TEMPLATE, isDefault: false },
@@ -85,6 +107,25 @@ describe('pilot synchronization', () => {
   });
 
   it.each<[string, (tx: ReturnType<typeof fixture>['tx']) => void]>([
+    [
+      'pilot already marked default',
+      (tx) => tx.pathwayTemplate.findUnique.mockResolvedValue({ ...destination, isDefault: true }),
+    ],
+    [
+      'unarchived old courses after switch',
+      (tx) => {
+        tx.cohort.findUnique.mockResolvedValue(switched);
+        tx.pathwayTemplate.findUnique.mockResolvedValue(installed);
+      },
+    ],
+    [
+      'missing assignments after switch',
+      (tx) => {
+        tx.cohort.findUnique.mockResolvedValue(switched);
+        tx.pathwayTemplate.findUnique.mockResolvedValue(installed);
+        tx.courseProgress.findMany.mockResolvedValue(assigned.slice(1));
+      },
+    ],
     ['missing cohort', (tx) => tx.cohort.findUnique.mockResolvedValue(null)],
     [
       'custom source',

@@ -1,3 +1,4 @@
+import { isProofUrl } from '../src/lib/proof-url';
 import { Prisma } from '@prisma/client';
 import { PILOT_COHORT, PILOT_COURSES, PILOT_TEMPLATE } from '../src/lib/pilot';
 import { COMPETENCIES, LEGACY_SHORT_ITEMS } from './seed-data';
@@ -71,7 +72,8 @@ export async function inspectPilot(tx: Prisma.TransactionClient, createIfMissing
   });
   if (
     destination &&
-    (destination.type !== 'SHORT' ||
+    (destination.isDefault ||
+      destination.type !== 'SHORT' ||
       !destination.isActive ||
       destination.targetWeeks !== 12 ||
       destination.cohorts.length ||
@@ -118,12 +120,13 @@ export async function inspectPilot(tx: Prisma.TransactionClient, createIfMissing
 
   const enrollments = await tx.enrollment.findMany({
     where: { cohort: { slug: PILOT_COHORT } },
-    select: { id: true, pilotMeetings: true },
+    select: { id: true, status: true, pilotMeetings: true },
   });
   const rows = await tx.courseProgress.findMany({
     where: { enrollment: { cohort: { slug: PILOT_COHORT } } },
     select: {
       ...itemSelect,
+      enrollmentId: true,
       isLegacy: true,
       status: true,
       progressPercent: true,
@@ -132,23 +135,39 @@ export async function inspectPilot(tx: Prisma.TransactionClient, createIfMissing
       proofUrl: true,
     },
   });
+  const switched = existing?.pathwayTemplate.slug === PILOT_TEMPLATE;
+  if (switched && destination?.items.length !== curriculum.length) {
+    throw new PilotConflict('Le modèle affecté au pilote est incomplet.');
+  }
+  const assignments = new Map<string, Set<string>>();
   let pendingHistory = 0;
   for (const row of rows) {
     const historical = legacy.some((c) => c.slug === row.course.slug);
     if (!matchesItem(row, historical) || (row.isLegacy && !historical)) {
       throw new PilotConflict('Une progression ne correspond à aucun cours attendu.');
     }
+    if (switched && historical !== row.isLegacy) {
+      throw new PilotConflict('Un ancien cours est encore actif après la bascule.');
+    }
+    if (!historical) {
+      const assigned = assignments.get(row.enrollmentId) ?? new Set<string>();
+      assigned.add(row.course.slug);
+      assignments.set(row.enrollmentId, assigned);
+    }
     if (row.validationStatus === 'PENDING') {
-      if (
-        row.status !== 'COMPLETED' ||
-        row.proofType !== 'LINK' ||
-        !row.proofUrl ||
-        !/^https:\/\/\S+$/i.test(row.proofUrl) ||
-        !URL.canParse(row.proofUrl)
-      ) {
+      if (row.status !== 'COMPLETED' || row.proofType !== 'LINK' || !isProofUrl(row.proofUrl)) {
         throw new PilotConflict('Une preuve en attente ne peut pas être examinée.');
       }
       if (historical) pendingHistory++;
+    }
+  }
+  if (switched) {
+    for (const enrollment of enrollments) {
+      const assigned = assignments.get(enrollment.id);
+      if (enrollment.status === 'COMPLETED' && !assigned) continue;
+      if (!assigned || curriculum.some(({ course }) => !assigned.has(course.slug))) {
+        throw new PilotConflict('Affectations incomplètes après la bascule du pilote.');
+      }
     }
   }
   return { existing, destination, enrollments, pendingHistory };
@@ -156,6 +175,11 @@ export async function inspectPilot(tx: Prisma.TransactionClient, createIfMissing
 
 /** Only add missing assignments. A historical submission always keeps its original course. */
 export async function syncPilot(tx: Prisma.TransactionClient, createIfMissing = false) {
+  // Pair with the shared lock in both admission paths. READ COMMITTED makes
+  // enrollments committed while we waited visible to the following checks.
+  await tx.$queryRaw`SELECT id FROM cohorts WHERE slug = ${PILOT_COHORT} FOR UPDATE`;
+  await tx.$queryRaw`SELECT e.id FROM enrollments e JOIN cohorts c ON c.id=e.cohort_id
+    WHERE c.slug = ${PILOT_COHORT} ORDER BY e.id FOR NO KEY UPDATE OF e`;
   const { existing, destination, enrollments, pendingHistory } = await inspectPilot(
     tx,
     createIfMissing,
@@ -229,8 +253,15 @@ export async function syncPilot(tx: Prisma.TransactionClient, createIfMissing = 
       AND p.course_id = c.id AND c.slug IN (${Prisma.join(legacy.map((c) => c.slug))})
       AND NOT p.is_legacy`;
   const added = await tx.courseProgress.createMany({
-    data: enrollments.flatMap(({ id }) => items.map((item) => ({ enrollmentId: id, ...item }))),
+    data: enrollments
+      .filter((e) => e.status !== 'COMPLETED')
+      .flatMap(({ id }) => items.map((item) => ({ enrollmentId: id, ...item }))),
     skipDuplicates: true,
   });
+  // Re-read all assignments, including any missing or misclassified rows.
+  const verified = await inspectPilot(tx);
+  if (verified.existing?.pathwayTemplateId !== template.id) {
+    throw new PilotConflict('La cohorte ne pointe pas sur le modèle attendu.');
+  }
   return { cohort, template, archived, added: added.count, pendingHistory };
 }

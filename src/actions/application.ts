@@ -97,7 +97,7 @@ async function notify(applicationId: string, send: () => Promise<{ transport: st
 import { revalidatePath } from 'next/cache';
 import { requireRole } from '@/lib/auth/guards';
 import { AdmissionError, admitToCohort } from '@/lib/admission';
-import { INVITE_TTL_MS } from '@/lib/auth/tokens';
+import { INVITE_TTL_MS, publishAuthToken } from '@/lib/auth/tokens';
 import { applicationDecision, invitation } from '@/lib/email/templates/application';
 import { SITE_URL } from '@/lib/links';
 import { decisionSchema, reviewSchema } from '@/lib/validation/screening';
@@ -151,6 +151,7 @@ export async function decideApplication(_prev: ActionResult | undefined, formDat
       const url = admitted.rawToken ? `${SITE_URL}/invitation/${admitted.rawToken}` : `${SITE_URL}/connexion`;
       const mail = invitation({ firstName: admitted.user.firstName, url, locale: admitted.user.locale, cohortName: admitted.cohort.name, expiresDays: INVITE_TTL_MS / 86_400_000, existingAccount: !admitted.rawToken });
       const outcome = await sendMail({ to: { email: admitted.user.email, name: `${admitted.user.firstName} ${admitted.user.lastName}` }, ...mail, tags: ['invitation'] });
+      if (admitted.rawToken) await publishAuthToken(admitted.user.id, 'INVITE', admitted.rawToken, INVITE_TTL_MS);
       await prisma.activityLog.create({ data: { type: 'INVITE_SENT', actorId: admin.id, enrollmentId: admitted.enrollment.id, subjectUserId: admitted.user.id, payload: outcome } });
       return outcome;
     });

@@ -1,0 +1,10 @@
+.assets
+**/.assets
+.git
+.env
+.env.*
+node_modules
+.next*
+.vercel
+coverage
+*.tsbuildinfo

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { MICROSOFT_RESOURCES, PILOT_COURSES } from '../pilot';
 import { trackCourses } from '../progress';
-import { meetingSchema } from '../validation/progress';
+import { meetingSchema, progressSchema } from '../validation/progress';
 
 describe('pilot curriculum', () => {
   it('lists the four required courses, the optional selection and separate meeting activity', () => {
@@ -115,5 +115,48 @@ describe('indicative course pace', () => {
     expect(trackCourses(enrollment, { ...dates, endDate: new Date('2027-02-20') }, half).pace).toBe(
       'unavailable',
     );
+  });
+});
+
+describe('historical outcomes', () => {
+  const old = { ...complete, validationStatus: 'VALIDATED' as const, isLegacy: true };
+  const blank = { ...course, status: 'NOT_STARTED' as const, progressPercent: null };
+
+  it('retains the result of a completed enrollment, even after the deadline', () => {
+    for (const progress of [[old], [old, blank]]) {
+      expect(
+        trackCourses({ status: 'COMPLETED', progress }, dates, new Date('2027-05-10')),
+      ).toMatchObject({
+        historicalResult: true,
+        reportedPct: 100,
+        approvedPct: 100,
+        pace: 'closed',
+        expectedPct: null,
+      });
+    }
+  });
+
+  it('does not give credit for unrelated material in an active pathway', () => {
+    expect(trackCourses({ status: 'ACTIVE', progress: [old, blank] }, dates, half)).toMatchObject({
+      historicalResult: false,
+      reportedPct: 0,
+      approvedPct: 0,
+      required: 1,
+    });
+  });
+
+  it.each([
+    'https://[invalid',
+    'https:///',
+    'https://user:pass@example.test',
+    'http://example.test',
+  ])('rejects invalid proof %s', (proofUrl) => {
+    expect(
+      progressSchema.safeParse({
+        courseProgressId: 'd42a1881-840c-49d6-8d23-45b0502d24c0',
+        status: 'COMPLETED',
+        proofUrl,
+      }).success,
+    ).toBe(false);
   });
 });

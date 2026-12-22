@@ -1,3 +1,5 @@
+import { EnrollmentSwitcher } from '@/components/app/enrollment-switcher';
+import { participantEnrollments } from '@/lib/queries/participant';
 import type { Metadata } from 'next';
 import { app } from '@/i18n/app/fr';
 import { requireRole } from '@/lib/auth/guards';
@@ -6,12 +8,12 @@ import { formatDate } from '@/lib/utils/dates';
 
 export const metadata: Metadata = { title: app.myEvaluations.title, robots: { index: false } };
 
-export default async function MyEvaluationsPage() {
+export default async function MyEvaluationsPage({ searchParams }: { searchParams: Promise<{ inscription?: string }> }) {
   const user = await requireRole('PARTICIPANT');
+  const selection = await participantEnrollments(user.id, (await searchParams).inscription);
   const t = app.myEvaluations;
-  const enrollment = await prisma.enrollment.findFirst({
-    where: { userId: user.id },
-    orderBy: { createdAt: 'desc' },
+  const enrollment = !selection.id ? null : await prisma.enrollment.findFirst({
+    where: { id: selection.id, userId: user.id, status: { not: 'DROPPED' } },
     include: {
       evaluations: { include: { competency: { select: { id: true, nameFr: true, sortOrder: true } } }, orderBy: { evaluatedAt: 'desc' } },
       notes: { where: { visibleToParticipant: true }, include: { author: { select: { firstName: true } } }, orderBy: { createdAt: 'desc' } },
@@ -29,6 +31,7 @@ export default async function MyEvaluationsPage() {
           <p className="muted">{t.lede}</p>
         </div>
       </header>
+      <EnrollmentSwitcher selection={selection} page="mes-evaluations" />
       {rows.length === 0 ? (
         <p className="empty">{t.empty}</p>
       ) : (

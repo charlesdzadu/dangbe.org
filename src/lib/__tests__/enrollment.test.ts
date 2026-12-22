@@ -42,6 +42,7 @@ describe('email enrollment', () => {
     ];
     const item = { courseId: 'course', competencyId: 'skill', isRequired: false, sortOrder: 3 };
     const tx = {
+      $queryRaw: vi.fn(),
       cohort: {
         findUnique: vi
           .fn()
@@ -91,6 +92,7 @@ describe('email enrollment', () => {
     ['ACTIVE', 'emptyTemplate'],
   ])('refuses a %s cohort without usable courses', async (status, code) => {
     const tx = {
+      $queryRaw: vi.fn(),
       cohort: { findUnique: vi.fn().mockResolvedValue({ status, pathwayTemplate: { items: [] } }) },
     };
     await expect(

@@ -18,7 +18,7 @@ async function main() {
       const { cohort, archived, added, pendingHistory } = await syncPilot(tx);
       return `${cohort.slug} · historique +${archived} · cours attribués +${added} · ${pendingHistory} preuves historiques en attente`;
     },
-    { timeout: 30000, isolationLevel: 'Serializable' },
+    { timeout: 30000, isolationLevel: args[0] === '--check' ? 'RepeatableRead' : 'ReadCommitted' },
   );
   console.log(result);
 }

@@ -63,10 +63,22 @@ Une fois la nouvelle application en service, `pnpm db:pilot` répète ces contr�
 
 Les sept anciens cours restent en lecture seule pour les participants. Dans **Validations** ou dans l’historique de la fiche participant, les mentors et administrateurs peuvent encore examiner une preuve en attente et consigner une décision sur son cours d’origine. La décision manuelle déclenche la notification habituelle. Le tableau de cohorte et son export distinguent ces preuves du suivi du parcours actuel.
 
+### Règles de bascule et contrôles
+
+La synchronisation et les deux modes d’inscription verrouillent la même cohorte avant la lecture des cours. Le contrôle final vérifie chaque affectation avant validation de la transaction. Un ancien cours non archivé après bascule, un modèle pilote devenu modèle par défaut ou une affectation incomplète font échouer le contrôle. Le pilote doit être dédié et ne doit pas devenir le modèle court par défaut.
+
+Une inscription déjà marquée **Terminée** conserve son bilan sur les anciens cours et ne reçoit pas de nouvelles obligations. Son rythme est clôturé. Une réactivation explicite lui attribue les cinq cours du pilote en conservant les preuves historiques. Si le modèle est incompatible, le changement de statut est annulé. Pour une inscription toujours active, les anciennes preuves restent consultables et examinables séparément. Les cinq nouveaux cours démarrent sans transfert de crédit. Le statut administratif de l’inscription détermine cette distinction, indépendamment du nombre de déclarations. Les écrans **Mon parcours** et **Mes évaluations** proposent un sélecteur quand plusieurs inscriptions sont accessibles. La plus récente des inscriptions actives est proposée en priorité.
+
+Les décisions sont liées à la version de la preuve affichée. Après remplacement ou archivage, actualiser la page et examiner la preuve à nouveau. La première connexion d’un participant exige une inscription active au moment de l’activation. Les invitations de l’équipe ne dépendent pas des inscriptions.
+
+### Tests de concurrence
+
+Les tests unitaires se lancent avec `pnpm test`. Les tests PostgreSQL nécessitent une base locale jetable vide dont le nom commence par `dangbe_test_`, accessible sur `127.0.0.1`. Configurer `DATABASE_URL` et `DIRECT_URL` pour cette même base, sans clé Resend. Appliquer les migrations sans seed puis exécuter `DANGBE_PG_TEST=1 pnpm test`. Les tests utilisent des comptes fictifs, un transport simulé et de vraies transactions concurrentes. Utiliser une nouvelle base à chaque essai.
+
 ## Runbook bénévoles
 
 - **Inscrire des participants déjà admis** (administrateur) — Dans **Espace → Cohortes → Cohorte pilote 2026 → Inscrire des participants**, collez jusqu’à 100 adresses distinctes, puis confirmez. Une cohorte prévue ou active doit avoir un modèle contenant des cours. L’inscription copie ces cours sans créer de candidature ni envoyer d’e-mail. Les comptes de l’équipe et les comptes désactivés sont signalés et ignorés. Une nouvelle saisie de la même adresse conserve le parcours existant.
-- **Premier accès et récupération** — Depuis `/connexion`, choisir **Première connexion ou mot de passe oublié ?** et saisir l’adresse inscrite. Seul le dernier lien demandé est utilisable, pendant 30 minutes. Un participant invité avec une inscription active peut créer son mot de passe. Un compte actif peut le réinitialiser. Le participant arrive sur **Mon parcours** et peut compléter son nom dans **Paramètres**.
+- **Premier accès et récupération** — Depuis `/connexion`, choisir **Première connexion ou mot de passe oublié ?** et saisir l’adresse inscrite. Le dernier lien dont le transport a accepté l’envoi remplace le précédent. Il est valable 30 minutes. En cas d’échec, le lien précédent reste utilisable jusqu’à sa propre expiration. Un participant invité avec une inscription active peut créer son mot de passe. Un compte actif peut le réinitialiser. Le participant arrive sur **Mon parcours** et peut compléter son nom dans **Paramètres**.
 - **Déclarer son avancement** — Pour chaque cours, choisir **Pas commencé**, **En cours** (1 à 99 % facultatif) ou **Terminé** (preuve HTTPS), puis enregistrer. Le mentor voit la progression et valide les preuves. La barre distingue l’avancement déclaré et les preuves validées, pondérés par la durée des cours obligatoires.
 - **Inviter un mentor ou un admin** : Espace → Utilisateurs → Inviter. La personne reçoit un lien valable 7 jours ; « Renvoyer l'invitation » en génère un nouveau.
 - **Admettre un candidat** : Candidatures → la fiche → Décision (admin) → choisir la cohorte. Le compte participant est créé, son parcours copié depuis le modèle de la cohorte, l'invitation envoyée.

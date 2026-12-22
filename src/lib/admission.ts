@@ -1,6 +1,7 @@
 import type { Application, PathwayTemplateItem, Prisma } from '@prisma/client';
+import { PILOT_COHORT, PILOT_TEMPLATE, PILOT_COURSES } from './pilot';
 import { logActivity } from './activity';
-import { INVITE_TTL_MS, issueAuthToken } from './auth/tokens';
+import { generateToken } from './auth/tokens';
 
 type Tx = Prisma.TransactionClient;
 
@@ -10,7 +11,10 @@ export class AdmissionError extends Error {
   }
 }
 
-function cohortWithCourses(tx: Tx, id: string) {
+async function cohortWithCourses(tx: Tx, id: string) {
+  // Hold the cohort through enrollment AND assignment. A waiting reader must
+  // fetch the template in a new statement after the exclusive lock is released.
+  await tx.$queryRaw`SELECT id FROM cohorts WHERE id = ${id} FOR SHARE`;
   return tx.cohort.findUnique({
     where: { id },
     include: { pathwayTemplate: { include: { items: { orderBy: { sortOrder: 'asc' } } } } },
@@ -21,6 +25,45 @@ function initialProgress(enrollmentId: string, items: PathwayTemplateItem[]) {
   return items.map(({ courseId, competencyId, isRequired, sortOrder }) => ({
     enrollmentId, courseId, competencyId, isRequired, sortOrder,
   }));
+}
+
+/** Lock in the same order as syncPilot. Closed historical enrollments have
+ * no current assignments until a team member explicitly reopens them. */
+export async function changeEnrollmentStatus(tx: Tx, enrollmentId: string, status: 'ACTIVE' | 'PAUSED' | 'COMPLETED' | 'DROPPED') {
+  const { cohortId } = await tx.enrollment.findUniqueOrThrow({
+    where: { id: enrollmentId }, select: { cohortId: true },
+  });
+  await tx.$queryRaw`SELECT id FROM cohorts WHERE id = ${cohortId} FOR SHARE`;
+  const row = await tx.enrollment.update({
+    where: { id: enrollmentId, cohortId },
+    data: { status, completedAt: status === 'COMPLETED' ? new Date() : null },
+  });
+  if (status === 'COMPLETED') return row;
+
+  const cohort = await tx.cohort.findUniqueOrThrow({
+    where: { id: cohortId }, select: { slug: true, pathwayTemplate: { select: { id: true, slug: true } } },
+  });
+  const template = cohort.pathwayTemplate;
+  if (cohort.slug !== PILOT_COHORT || template.slug !== PILOT_TEMPLATE) return row;
+
+  const items = await tx.pathwayTemplateItem.findMany({
+    where: { templateId: template.id }, orderBy: { sortOrder: 'asc' },
+    include: { course: { select: { slug: true } }, competency: { select: { slug: true } } },
+  });
+  if (items.length !== PILOT_COURSES.length || items.some((item, index) => {
+    const expected = PILOT_COURSES[index];
+    return item.sortOrder !== index || item.course.slug !== expected?.slug ||
+      item.isRequired !== expected.isRequired || item.competency.slug !== expected.competency;
+  })) throw new Error('Modèle pilote incompatible. Changement de statut annulé.');
+
+  await tx.courseProgress.createMany({ data: initialProgress(enrollmentId, items), skipDuplicates: true });
+  const assigned = await tx.courseProgress.findMany({ where: { enrollmentId, isLegacy: false }, orderBy: { sortOrder: 'asc' } });
+  if (assigned.length !== items.length || assigned.some((a, i) => {
+    const item = items[i];
+    return !item || a.courseId !== item.courseId || a.competencyId !== item.competencyId ||
+      a.sortOrder !== item.sortOrder || a.isRequired !== item.isRequired;
+  })) throw new Error('Affectations incompatibles. Changement de statut annulé.');
+  return row;
 }
 
 /** Already approved outside DANGBE. Only new enrollments get a course snapshot. */
@@ -110,7 +153,7 @@ export async function admitToCohort(
   });
 
   const needsInvite = user.status === 'INVITED' || !user.passwordHash;
-  const rawToken = needsInvite ? await issueAuthToken(tx, user.id, 'INVITE', INVITE_TTL_MS) : null;
+  const rawToken = needsInvite ? generateToken() : null;
 
   await logActivity(tx, { type: 'APPLICATION_DECIDED', actorId: args.actorId, applicationId: application.id, payload: { decision: 'ACCEPTED', cohortId: cohort.id } });
   await logActivity(tx, { type: 'PARTICIPANT_ADMITTED', actorId: args.actorId, enrollmentId: enrollment.id, subjectUserId: user.id, applicationId: application.id, payload: { cohortId: cohort.id } });

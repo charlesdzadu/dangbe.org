@@ -3,5 +3,8 @@ import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
   resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
-  test: { include: ['src/**/*.test.ts'] },
+  test: {
+    include:
+      process.env.DANGBE_PG_TEST === '1' ? ['tests/pilot.postgres.test.ts'] : ['src/**/*.test.ts'],
+  },
 });

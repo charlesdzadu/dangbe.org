@@ -17,17 +17,19 @@ export function hashToken(raw: string): string {
   return createHash('sha256').update(raw).digest('hex');
 }
 
-/** Issues a fresh token and consumes any older live one of the same purpose. */
-export async function issueAuthToken(tx: Tx, userId: string, purpose: AuthTokenPurpose, ttlMs: number): Promise<string> {
-  await tx.authToken.updateMany({
-    where: { userId, purpose, consumedAt: null },
-    data: { consumedAt: new Date() },
+/** Publish only after the transport accepts the message. A failed delivery
+ * must never revoke the last working link. Serialize rotations per account. */
+export async function publishAuthToken(userId: string, purpose: AuthTokenPurpose, raw: string, ttlMs: number) {
+  await prisma.$transaction(async tx => {
+    const status = purpose === 'INVITE' ? 'INVITED' : 'ACTIVE';
+    const users = await tx.$queryRaw<{id:string}[]>`
+      SELECT id FROM users WHERE id = ${userId} AND status::text = ${status} FOR UPDATE`;
+    if (!users.length) return;
+    await tx.authToken.updateMany({ where: { userId, purpose, consumedAt: null }, data: { consumedAt: new Date() } });
+    await tx.authToken.create({
+      data: { userId, purpose, tokenHash: hashToken(raw), expiresAt: new Date(Date.now() + ttlMs) },
+    });
   });
-  const raw = generateToken();
-  await tx.authToken.create({
-    data: { userId, purpose, tokenHash: hashToken(raw), expiresAt: new Date(Date.now() + ttlMs) },
-  });
-  return raw;
 }
 
 /** The token's user, if it is live. Does not consume it (see `consumeAuthToken`). */
@@ -36,6 +38,10 @@ export async function peekAuthToken(purpose: AuthTokenPurpose, raw: string) {
   const token = await prisma.authToken.findUnique({ where: { tokenHash: hashToken(raw) }, include: { user: true } });
   if (!token || token.purpose !== purpose || token.consumedAt || token.expiresAt < new Date()) return null;
   if (token.user.status !== (purpose === 'INVITE' ? 'INVITED' : 'ACTIVE')) return null;
+  if (purpose === 'INVITE' && token.user.role === 'PARTICIPANT') {
+    const active = await prisma.enrollment.findFirst({ where: { userId: token.userId, status: 'ACTIVE' }, select: { id: true } });
+    if (!active) return null;
+  }
   return token;
 }
 

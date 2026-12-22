@@ -13,13 +13,18 @@ export async function createEvaluation(_prev: ActionResult | undefined, formData
   const parsed = parseForm(evaluationSchema, formData);
   if (!parsed.ok) return { ok: false, fieldErrors: parsed.fieldErrors };
   const d = parsed.data;
-  const inPathway = await prisma.courseProgress.findFirst({ where: { enrollmentId: d.enrollmentId, competencyId: d.competencyId }, select: { id: true } });
-  if (!inPathway) return { ok: false, fieldErrors: { competencyId: ['invalid'] } };
-  await prisma.$transaction(async (tx) => {
+  const created = await prisma.$transaction(async (tx) => {
+    const current = await tx.$queryRaw<{ id: string }[]>`
+      SELECT id FROM course_progress
+      WHERE enrollment_id = ${d.enrollmentId} AND competency_id = ${d.competencyId}
+        AND NOT is_legacy LIMIT 1 FOR SHARE`;
+    if (!current.length) return false;
     const enrollment = await tx.enrollment.findUniqueOrThrow({ where: { id: d.enrollmentId } });
     await tx.evaluation.create({ data: { enrollmentId: d.enrollmentId, competencyId: d.competencyId, evaluatorId: actor.id, score: d.score, notes: d.notes ?? null } });
     await logActivity(tx, { type: 'EVALUATION_CREATED', actorId: actor.id, enrollmentId: d.enrollmentId, subjectUserId: enrollment.userId, payload: { competencyId: d.competencyId, score: d.score } });
+    return true;
   });
+  if (!created) return { ok: false, fieldErrors: { competencyId: ['invalid'] } };
   revalidatePath(`/espace/participants/${d.enrollmentId}`);
   revalidatePath('/espace/mes-evaluations');
   return { ok: true };

@@ -52,6 +52,7 @@ export const paceLabels = {
   late: 'Cours terminés après échéance',
   paused: 'En pause',
   dropped: 'Parcours arrêté',
+  closed: 'Parcours terminé',
   unavailable: 'Rythme non calculable',
 };
 
@@ -65,8 +66,14 @@ export function trackCourses(
   now = new Date(),
 ) {
   const current = enrollment.progress.filter((r) => !r.isLegacy);
-  const summary = computeProgress(current);
-  const required = current.filter((r) => r.isRequired);
+  const archived = enrollment.progress.filter(r => r.isLegacy);
+  // Closed on the original curriculum. A subsequent empty template must not
+  // replace its outcome. Never give the new curriculum credit for old work.
+  const historicalResult = enrollment.status === 'COMPLETED' && archived.length > 0 &&
+    current.every(r => r.status === 'NOT_STARTED');
+  const measured = historicalResult ? archived : current;
+  const summary = computeProgress(measured);
+  const required = measured.filter((r) => r.isRequired);
   const ongoing = required.filter((r) => r.status === 'IN_PROGRESS');
   const unspecified = ongoing.some((r) => r.progressPercent === null);
   const hours = required.reduce((total, r) => total + r.course.estimatedHours, 0);
@@ -84,13 +91,14 @@ export function trackCourses(
   const time = now.getTime();
   const valid = hours > 0 && end > start;
   const elapsed = valid ? Math.min(1, Math.max(0, (time - start) / (end - start))) : 0;
-  const expectedPct = valid ? Math.floor(elapsed * 100) : null;
+  const expectedPct = valid && enrollment.status !== 'COMPLETED' ? Math.floor(elapsed * 100) : null;
   const reportedPct = hours ? Math.floor(reported / hours) : 0;
   const approvedPct = hours ? Math.floor((100 * approved) / hours) : 0;
 
   function pace(): keyof typeof paceLabels {
     if (enrollment.status === 'DROPPED') return 'dropped';
     if (enrollment.status === 'PAUSED') return 'paused';
+    if (enrollment.status === 'COMPLETED') return 'closed';
     if (expectedPct === null) return 'unavailable';
     if (time < start) return 'upcoming';
     if (summary.declared === summary.required) {
@@ -104,7 +112,9 @@ export function trackCourses(
   const status = pace();
   return {
     ...summary,
-    historicalPending: enrollment.progress.filter((r) => r.isLegacy && r.validationStatus === 'PENDING').length,
+    historicalResult,
+    pending: historicalResult ? 0 : summary.pending,
+    historicalPending: archived.filter(r => r.validationStatus === 'PENDING').length,
     hours,
     ongoing: ongoing.length,
     unspecified,

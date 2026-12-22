@@ -7,6 +7,7 @@ import { requireRole } from '@/lib/auth/guards';
 import { prisma } from '@/lib/db/prisma';
 import { sendMail } from '@/lib/email/send';
 import { proofValidated } from '@/lib/email/templates/application';
+import { proofVersion } from '@/lib/proof-version';
 import { PILOT_COHORT } from '@/lib/pilot';
 import { meetingSchema, progressSchema, validateProofSchema } from '@/lib/validation/progress';
 
@@ -25,7 +26,7 @@ export async function upsertCourseProgress(_prev: ActionResult | undefined, form
   if (row.enrollment.status !== 'ACTIVE') return { ok: false, formError: 'enrollmentClosed' };
   if (row.validationStatus === 'VALIDATED') return { ok: false, formError: 'locked' };
 
-  const now = new Date();
+  const now = new Date(Math.max(Date.now(), row.updatedAt.getTime() + 1));
   const data =
     d.status === 'COMPLETED'
       ? {
@@ -67,9 +68,15 @@ export async function upsertCourseProgress(_prev: ActionResult | undefined, form
           };
 
   const saved = await prisma.$transaction(async (tx) => {
+    // Same order as syncPilot: enrollment, then progress. Check ownership and
+    // eligibility again after any wait, before changing the declaration.
+    const eligible = await tx.$queryRaw<{ id: string }[]>`
+      SELECT id FROM enrollments WHERE id = ${row.enrollmentId}
+      AND user_id = ${user.id} AND status = 'ACTIVE' FOR NO KEY UPDATE`;
+    if (!eligible.length) return false;
     const changed = await tx.courseProgress.updateMany({
-      where: { id: row.id, isLegacy: false, validationStatus: { not: 'VALIDATED' }, enrollment: { userId: user.id, status: 'ACTIVE' } },
-      data: { ...data, progressPercent: d.progressPercent ?? null },
+      where: { id: row.id, updatedAt: row.updatedAt, isLegacy: false, validationStatus: { not: 'VALIDATED' }, enrollment: { userId: user.id, status: 'ACTIVE' } },
+      data: { ...data, updatedAt: now, progressPercent: d.progressPercent ?? null },
     });
     if (!changed.count) return false;
     await tx.enrollment.update({ where: { id: row.enrollmentId }, data: { lastActivityAt: now } });
@@ -101,12 +108,17 @@ export async function validateProof(_prev: ActionResult | undefined, formData: F
     include: { course: true, enrollment: { include: { user: true } } },
   });
   if (!row) return { ok: false, formError: 'notFound' };
-  if (row.validationStatus !== 'PENDING' || row.status !== 'COMPLETED') return { ok: false, formError: 'notPending' };
+  if (row.validationStatus !== 'PENDING' || row.status !== 'COMPLETED' || proofVersion(row) !== d.proofVersion) return { ok: false, formError: 'notPending' };
 
   const reviewed = await prisma.$transaction(async (tx) => {
     const changed = await tx.courseProgress.updateMany({
       // A pending proof stays attached to its original course, including after archival.
-      where: { id: row.id, isLegacy: row.isLegacy, status: 'COMPLETED', validationStatus: 'PENDING', updatedAt: row.updatedAt },
+      where: {
+        id: row.id, courseId: row.courseId, isLegacy: row.isLegacy,
+        status: 'COMPLETED', validationStatus: 'PENDING', updatedAt: row.updatedAt,
+        proofSubmittedAt: row.proofSubmittedAt, proofType: row.proofType,
+        proofUrl: row.proofUrl, proofFileKey: row.proofFileKey,
+      },
       data: { validationStatus: d.decision, validatedById: actor.id, validatedAt: new Date(), validationNote: d.note ?? null },
     });
     if (!changed.count) return false;

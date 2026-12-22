@@ -1,3 +1,4 @@
+import { proofVersion } from '@/lib/proof-version';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
@@ -66,9 +67,9 @@ export default async function ParticipantPage({ params }: { params: Promise<{ id
           <section className="panel">
             <h2>{t.progress}</h2>
             <p className="list__sub">Du {formatDate(e.cohort.startDate)} au {formatDate(e.cohort.endDate)} · Avancement déclaré par le participant, sans synchronisation externe.</p>
-            <TrackingNote cohort={e.cohort} />
+            {!summary.historicalResult && <TrackingNote cohort={e.cohort} />}
             <TrackingBars summary={summary} />
-            {e.cohort.slug === PILOT_COHORT && <MeetingCount count={e.pilotMeetings} />}
+            {e.cohort.slug === PILOT_COHORT && !summary.historicalResult && <MeetingCount count={e.pilotMeetings} />}
           </section>
 
           {groups.map((g) => (
@@ -97,7 +98,7 @@ export default async function ParticipantPage({ params }: { params: Promise<{ id
                       </span>
                       {row.course.description && <span className="list__sub">{row.course.description}</span>}
                       {row.course.slug === MICROSOFT_SLUG && <MicrosoftResources />}
-                      {row.validationStatus === 'PENDING' ? <ProofDecision id={row.id} /> : null}
+                      {row.validationStatus === 'PENDING' ? <ProofDecision id={row.id} version={proofVersion(row)} /> : null}
                     </div>
                     <div className="list__aside">
                       <StatusBadge kind="progressStatus" value={row.status} />
