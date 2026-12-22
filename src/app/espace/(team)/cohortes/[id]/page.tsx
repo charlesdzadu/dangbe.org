@@ -1,12 +1,15 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import type { CSSProperties } from 'react';
+import { TrackingBars, TrackingNote, MeetingCount } from '@/components/app/course-tracking';
+import { PILOT_COHORT } from '@/lib/pilot';
 import { StatusBadge } from '@/components/app/badge';
+import { EnrollParticipantsForm } from '@/components/forms/enroll-participants-form';
 import { app } from '@/i18n/app/fr';
 import { requireRole } from '@/lib/auth/guards';
 import { cohortDashboard } from '@/lib/queries/cohort-dashboard';
 import { daysAgo, formatDate } from '@/lib/utils/dates';
+import { displayName } from '@/lib/utils/user';
 
 export const metadata: Metadata = { title: app.cohorts.title, robots: { index: false } };
 
@@ -46,6 +49,15 @@ export default async function CohortPage({ params }: { params: Promise<{ id: str
       </header>
 
       {cohort.description ? <p className="muted">{cohort.description}</p> : null}
+      {user.role === 'ADMIN' && (cohort.status === 'PLANNED' || cohort.status === 'ACTIVE') ? (
+        <EnrollParticipantsForm cohortId={cohort.id} />
+      ) : null}
+
+      <section className="panel panel--sand">
+        <h2>Suivi des cours</h2>
+        <p>Les participants déclarent leur avancement et l’équipe valide les preuves. Aucune synchronisation avec les plateformes externes. La dernière activité inclut les connexions à DANGBE.</p>
+        <TrackingNote cohort={cohort} />
+      </section>
 
       {rows.length === 0 ? (
         <p className="empty">{t.dashboard.empty}</p>
@@ -54,31 +66,27 @@ export default async function CohortPage({ params }: { params: Promise<{ id: str
           {rows.map(({ enrollment: e, summary, inactive }) => {
             const days = daysAgo(e.lastActivityAt);
             return (
-              <Link key={e.id} href={`/espace/participants/${e.id}`} className="list__item">
+              <Link key={e.id} href={`/espace/participants/${e.id}`} className="list__item member-row">
                 <div className="list__main">
                   <span className="list__title">
-                    {e.user.firstName} {e.user.lastName}
+                    {displayName(e.user)}
                   </span>
                   <span className="list__sub">
                     {t.dashboard.mentor} : {e.mentor ? `${e.mentor.firstName} ${e.mentor.lastName}` : t.dashboard.noMentor} · {app.common.lastActivity} :{' '}
                     {days === null ? app.common.never : days === 0 ? app.common.today : app.common.daysAgo.replace('{n}', String(days))}
                   </span>
-                  <div className="bar" aria-label={`${summary.pct} %`}>
-                    <span style={{ '--pct': `${summary.pct}%` } as CSSProperties} />
-                  </div>
-                  <span className="list__sub">
-                    {t.dashboard.progress} : {summary.validated}/{summary.required} · {summary.declared}/{summary.required}
-                  </span>
+                  <span className="list__sub">Dernière déclaration · {e.activity[0] ? formatDate(e.activity[0].createdAt) : app.common.never}</span>
+                  <TrackingBars summary={summary} />
+                  {cohort.slug === PILOT_COHORT && <MeetingCount count={e.pilotMeetings} />}
                 </div>
                 <div className="list__aside">
                   {summary.pending > 0 ? (
                     <span className="badge badge--warn">
-                      {summary.pending} {t.dashboard.pending}
+                      {summary.pending} {summary.pending === 1 ? t.dashboard.pendingOne : t.dashboard.pending}
                     </span>
                   ) : null}
                   {inactive ? <span className="badge badge--danger">{t.dashboard.inactive}</span> : null}
-                  {e.user.status === 'INVITED' ? <StatusBadge kind="userStatus" value="INVITED" /> : null}
-                  <StatusBadge kind="enrollmentStatus" value={e.status} />
+                  {e.user.status !== 'ACTIVE' ? <StatusBadge kind="userStatus" value={e.user.status} /> : <StatusBadge kind="enrollmentStatus" value={e.status} />}
                 </div>
               </Link>
             );

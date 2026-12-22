@@ -16,6 +16,7 @@
     "db:migrate:deploy": "prisma migrate deploy",
     "db:reset": "prisma migrate reset",
     "db:seed": "prisma db seed",
+    "db:pilot": "tsx prisma/sync-pilot.ts",
     "db:seed:admin": "tsx --env-file=.env prisma/seed-admin.ts",
     "db:studio": "prisma studio",
     "db:up": "docker compose up -d",

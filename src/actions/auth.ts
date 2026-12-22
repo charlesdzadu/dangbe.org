@@ -3,7 +3,7 @@
 import { redirect } from 'next/navigation';
 import { parseForm, type ActionResult } from '@/lib/action-result';
 import { logActivity } from '@/lib/activity';
-import { requireUser, safeNext } from '@/lib/auth/guards';
+import { loginDestination, requireUser } from '@/lib/auth/guards';
 import { hashPassword, verifyPassword } from '@/lib/auth/password';
 import { createSession, currentSessionToken, destroySession, revokeAllSessions } from '@/lib/auth/session';
 import { RESET_TTL_MS, consumeAuthToken, issueAuthToken, peekAuthToken } from '@/lib/auth/tokens';
@@ -31,7 +31,7 @@ export async function login(_prev: ActionResult | undefined, formData: FormData)
     await logActivity(tx, { type: 'LOGIN', actorId: user.id, subjectUserId: user.id });
   });
   await createSession(user.id);
-  redirect(safeNext(next));
+  redirect(loginDestination(user.role, next));
 }
 
 export async function logout(): Promise<void> {
@@ -39,20 +39,28 @@ export async function logout(): Promise<void> {
   redirect('/connexion');
 }
 
-/** Always answers "sent": the form never says whether an account exists. */
+/** One public form for recovery and the first access of an enrolled participant. */
 export async function requestPasswordReset(_prev: ActionResult | undefined, formData: FormData): Promise<ActionResult> {
   const parsed = parseForm(forgotSchema, formData);
   if (!parsed.ok) return { ok: false, fieldErrors: parsed.fieldErrors };
-  const user = await prisma.user.findUnique({ where: { email: parsed.data.email } });
-  if (user && user.status === 'ACTIVE') {
+  const user = await prisma.user.findUnique({
+    where: { email: parsed.data.email },
+    select: {
+      id: true, email: true, status: true, role: true, locale: true, firstName: true, lastName: true,
+      enrollments: { where: { status: 'ACTIVE' }, select: { id: true }, take: 1 },
+    },
+  });
+  const firstAccess = user?.status === 'INVITED' && user.role === 'PARTICIPANT' && user.enrollments.length > 0;
+  if (user && (user.status === 'ACTIVE' || firstAccess)) {
     const raw = await prisma.$transaction(async (tx) => {
-      const token = await issueAuthToken(tx, user.id, 'PASSWORD_RESET', RESET_TTL_MS);
+      const token = await issueAuthToken(tx, user.id, firstAccess ? 'INVITE' : 'PASSWORD_RESET', RESET_TTL_MS);
       await logActivity(tx, { type: 'PASSWORD_RESET_REQUESTED', actorId: user.id, subjectUserId: user.id });
       return token;
     });
     try {
-      const mail = passwordReset({ firstName: user.firstName, url: `${SITE_URL}/reinitialiser/${raw}`, locale: user.locale, expiresMinutes: RESET_TTL_MS / 60000 });
-      const outcome = await sendMail({ to: { email: user.email, name: `${user.firstName} ${user.lastName}` }, ...mail, tags: ['password-reset'] });
+      const url = `${SITE_URL}/${firstAccess ? 'invitation' : 'reinitialiser'}/${raw}`;
+      const mail = passwordReset({ firstName: user.firstName, url, locale: user.locale, expiresMinutes: RESET_TTL_MS / 60000, firstAccess });
+      const outcome = await sendMail({ to: { email: user.email, name: `${user.firstName} ${user.lastName}` }, ...mail, tags: [firstAccess ? 'invitation' : 'password-reset'] });
       await prisma.activityLog.create({ data: { type: 'EMAIL_SENT', subjectUserId: user.id, payload: outcome } });
     } catch (error) {
       await prisma.activityLog.create({ data: { type: 'EMAIL_FAILED', subjectUserId: user.id, payload: { message: String(error) } } });
@@ -61,36 +69,38 @@ export async function requestPasswordReset(_prev: ActionResult | undefined, form
   return { ok: true };
 }
 
-/** A reset link: new password, every other session gone, signed in. */
 export async function resetPassword(_prev: ActionResult | undefined, formData: FormData): Promise<ActionResult> {
-  const parsed = parseForm(setPasswordSchema, formData);
-  if (!parsed.ok) return { ok: false, fieldErrors: parsed.fieldErrors };
-  const token = await peekAuthToken('PASSWORD_RESET', parsed.data.token);
-  if (!token || token.user.status === 'DISABLED') return { ok: false, formError: 'invalidToken' };
-  const passwordHash = await hashPassword(parsed.data.password);
-  await prisma.$transaction(async (tx) => {
-    await consumeAuthToken(tx, token.id);
-    await tx.user.update({ where: { id: token.userId }, data: { passwordHash, status: 'ACTIVE' } });
-  });
-  await revokeAllSessions(token.userId);
-  await createSession(token.userId);
-  redirect('/espace');
+  return setPasswordFromLink('PASSWORD_RESET', formData);
 }
 
 /** An invitation link: first password, INVITED → ACTIVE, signed in. */
 export async function acceptInvitation(_prev: ActionResult | undefined, formData: FormData): Promise<ActionResult> {
+  return setPasswordFromLink('INVITE', formData);
+}
+
+async function setPasswordFromLink(purpose: 'INVITE' | 'PASSWORD_RESET', formData: FormData): Promise<ActionResult> {
   const parsed = parseForm(setPasswordSchema, formData);
   if (!parsed.ok) return { ok: false, fieldErrors: parsed.fieldErrors };
-  const token = await peekAuthToken('INVITE', parsed.data.token);
-  if (!token || token.user.status === 'DISABLED') return { ok: false, formError: 'invalidToken' };
+  const token = await peekAuthToken(purpose, parsed.data.token);
+  if (!token) return { ok: false, formError: 'invalidToken' };
   const passwordHash = await hashPassword(parsed.data.password);
-  await prisma.$transaction(async (tx) => {
-    await consumeAuthToken(tx, token.id);
-    await tx.user.update({ where: { id: token.userId }, data: { passwordHash, status: 'ACTIVE', lastLoginAt: new Date() } });
-    await logActivity(tx, { type: 'INVITE_ACCEPTED', actorId: token.userId, subjectUserId: token.userId });
+  const { userId } = token;
+  const accepted = await prisma.$transaction(async (tx) => {
+    if (!(await consumeAuthToken(tx, token.id))) return false;
+    const now = new Date();
+    const updated = await tx.user.updateMany({
+      where: { id: userId, status: purpose === 'INVITE' ? 'INVITED' : 'ACTIVE' },
+      data: { passwordHash, status: 'ACTIVE', lastLoginAt: now },
+    });
+    if (!updated.count) return false;
+    await tx.session.deleteMany({ where: { userId } });
+    await tx.enrollment.updateMany({ where: { userId, status: 'ACTIVE' }, data: { lastActivityAt: now } });
+    if (purpose === 'INVITE') await logActivity(tx, { type: 'INVITE_ACCEPTED', actorId: userId, subjectUserId: userId });
+    return true;
   });
-  await createSession(token.userId);
-  redirect('/espace');
+  if (!accepted) return { ok: false, formError: 'invalidToken' };
+  await createSession(userId);
+  redirect(loginDestination(token.user.role));
 }
 
 export async function updateProfile(_prev: ActionResult | undefined, formData: FormData): Promise<ActionResult> {

@@ -75,6 +75,10 @@ export function applicationDecision(args: { firstName: string; decision: 'REJECT
   return { subject, text: lines.join('\n\n'), html: emailLayout({ title: subject, bodyHtml: lines.map(paragraph).join('') }) };
 }
 
+function greeting(firstName: string, fr = true) {
+  return `${fr ? 'Bonjour' : 'Hello'}${firstName ? ' ' + firstName : ''},`;
+}
+
 export function invitation(args: {
   firstName: string;
   url: string;
@@ -94,8 +98,8 @@ export function invitation(args: {
       ? `Créez votre mot de passe pour ouvrir votre espace de suivi. Le lien est valable ${args.expiresDays} jours.`
       : `Set your password to open your tracking space. The link is valid for ${args.expiresDays} days.`;
   const lines = fr
-    ? [`Bonjour ${args.firstName},`, `Bonne nouvelle : vous êtes admis dans la ${args.cohortName}.`, third]
-    : [`Hello ${args.firstName},`, `Good news: you are admitted to the ${args.cohortName}.`, third];
+    ? [greeting(args.firstName), `Bonne nouvelle : vous êtes admis dans la ${args.cohortName}.`, third]
+    : [greeting(args.firstName, false), `Good news: you are admitted to the ${args.cohortName}.`, third];
   const label = args.existingAccount ? (fr ? 'Ouvrir mon espace' : 'Open my space') : fr ? 'Créer mon mot de passe' : 'Set my password';
   return {
     subject,
@@ -108,7 +112,7 @@ export function teamInvitation(args: { firstName: string; url: string; role: 'AD
   const subject = 'Votre accès à l’espace DANGBE';
   const roleLabel = args.role === 'ADMIN' ? 'administrateur' : 'mentor';
   const lines = [
-    `Bonjour ${args.firstName},`,
+    greeting(args.firstName),
     `Un compte ${roleLabel} vous a été ouvert sur l’espace DANGBE.`,
     `Créez votre mot de passe pour y accéder. Le lien est valable ${args.expiresDays} jours.`,
   ];
@@ -119,21 +123,23 @@ export function teamInvitation(args: { firstName: string; url: string; role: 'AD
   };
 }
 
-export function passwordReset(args: { firstName: string; url: string; locale: Locale; expiresMinutes: number }) {
+export function passwordReset(args: { firstName: string; url: string; locale: Locale; expiresMinutes: number; firstAccess?: boolean }) {
   const fr = args.locale !== 'en';
-  const subject = fr ? 'Réinitialiser votre mot de passe — DANGBE' : 'Reset your password — DANGBE';
+  const subject = args.firstAccess
+    ? (fr ? 'Créer votre mot de passe — DANGBE' : 'Set your password — DANGBE')
+    : (fr ? 'Réinitialiser votre mot de passe — DANGBE' : 'Reset your password — DANGBE');
   const lines = fr
     ? [
-        `Bonjour ${args.firstName},`,
-        `Vous avez demandé un nouveau mot de passe. Le lien ci-dessous est valable ${args.expiresMinutes} minutes.`,
+        greeting(args.firstName),
+        `Utilisez ce lien dans les ${args.expiresMinutes} minutes pour choisir votre mot de passe et accéder à votre espace.`,
         'Si vous n’êtes pas à l’origine de cette demande, ignorez ce message : rien ne change.',
       ]
     : [
-        `Hello ${args.firstName},`,
-        `You asked for a new password. The link below is valid for ${args.expiresMinutes} minutes.`,
+        greeting(args.firstName, false),
+        `Use this link within ${args.expiresMinutes} minutes to choose your password and open your DANGBE space.`,
         'If you did not ask for this, ignore this message: nothing changes.',
       ];
-  const label = fr ? 'Choisir un nouveau mot de passe' : 'Choose a new password';
+  const label = fr ? 'Choisir mon mot de passe' : 'Choose my password';
   return {
     subject,
     text: `${lines.join('\n\n')}\n\n${args.url}`,
@@ -145,7 +151,7 @@ export function proofValidated(args: { firstName: string; courseTitle: string; d
   const ok = args.decision === 'VALIDATED';
   const subject = ok ? `Preuve validée : ${args.courseTitle}` : `Preuve à revoir : ${args.courseTitle}`;
   const lines = [
-    `Bonjour ${args.firstName},`,
+    greeting(args.firstName),
     ok
       ? `Votre preuve pour « ${args.courseTitle} » a été validée. Bravo, continuez.`
       : `Votre preuve pour « ${args.courseTitle} » n’a pas pu être validée.${args.note ? ` Message de votre mentor : ${args.note}` : ''} Vous pouvez en joindre une nouvelle depuis votre espace.`,

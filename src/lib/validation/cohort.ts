@@ -3,6 +3,25 @@ import { z } from 'zod';
 export const COHORT_STATUSES = ['PLANNED', 'ACTIVE', 'COMPLETED', 'ARCHIVED'] as const;
 export const ENROLLMENT_STATUSES = ['ACTIVE', 'PAUSED', 'COMPLETED', 'DROPPED'] as const;
 
+const participantEmail = z.string().max(160).pipe(z.email());
+
+export const enrollParticipantsSchema = z.object({
+  cohortId: z.uuid({ error: 'invalid' }),
+  emails: z.string({ error: 'required' }).max(20000, { error: 'tooMany' })
+    .transform((raw) => [...new Set(raw.toLowerCase().split(/[\s,;]+/).filter(Boolean))])
+    .refine((emails) => emails.length > 0, { error: 'required' })
+    .refine((emails) => emails.length <= 100, { error: 'tooMany' })
+    .superRefine((emails, ctx) => {
+      if (emails.length > 100) return;
+      for (const email of emails) {
+        if (!participantEmail.safeParse(email).success) {
+          ctx.addIssue({ code: 'custom', message: 'email' });
+          ctx.addIssue({ code: 'custom', path: ['invalid'], message: email });
+        }
+      }
+    }),
+});
+
 export const cohortSchema = z
   .object({
     id: z.uuid().optional(),

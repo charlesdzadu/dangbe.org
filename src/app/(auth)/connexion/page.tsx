@@ -4,13 +4,14 @@ import { redirect } from 'next/navigation';
 import { LoginForm } from '@/components/forms/login-form';
 import { app } from '@/i18n/app/fr';
 import { getCurrentUser } from '@/lib/auth/session';
-import { safeNext } from '@/lib/auth/guards';
+import { loginDestination, safeNext } from '@/lib/auth/guards';
 
 export const metadata: Metadata = { title: app.auth.login.title, robots: { index: false, follow: false } };
 
 export default async function LoginPage({ searchParams }: { searchParams: Promise<{ next?: string; reset?: string }> }) {
   const { next, reset } = await searchParams;
-  if (await getCurrentUser()) redirect(safeNext(next));
+  const user = await getCurrentUser();
+  if (user) redirect(loginDestination(user.role, next));
   const t = app.auth.login;
   return (
     <>

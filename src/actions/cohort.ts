@@ -4,11 +4,31 @@ import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { parseForm, type ActionResult } from '@/lib/action-result';
 import { logActivity } from '@/lib/activity';
+import { AdmissionError, enrollByEmail } from '@/lib/admission';
 import { requireRole } from '@/lib/auth/guards';
 import { prisma } from '@/lib/db/prisma';
 import { dateOnly } from '@/lib/utils/dates';
 import { slugify } from '@/lib/utils/slug';
-import { assignMentorSchema, cohortSchema, enrollmentStatusSchema } from '@/lib/validation/cohort';
+import { assignMentorSchema, cohortSchema, enrollParticipantsSchema, enrollmentStatusSchema } from '@/lib/validation/cohort';
+
+type EnrollmentResult = ActionResult<Awaited<ReturnType<typeof enrollByEmail>>>;
+
+export async function enrollParticipants(_prev: EnrollmentResult | undefined, formData: FormData): Promise<EnrollmentResult> {
+  const admin = await requireRole('ADMIN');
+  const parsed = parseForm(enrollParticipantsSchema, formData);
+  if (!parsed.ok) return { ok: false, fieldErrors: parsed.fieldErrors };
+  const { cohortId, emails } = parsed.data;
+  try {
+    const data = await prisma.$transaction((tx) => enrollByEmail(tx, cohortId, emails, admin.id));
+    revalidatePath(`/espace/cohortes/${cohortId}`);
+    revalidatePath('/espace/cohortes');
+    revalidatePath('/espace/utilisateurs');
+    return { ok: true, data };
+  } catch (error) {
+    if (error instanceof AdmissionError) return { ok: false, formError: error.code };
+    throw error;
+  }
+}
 
 async function uniqueSlug(base: string, exceptId?: string): Promise<string> {
   let slug = slugify(base) || 'cohorte';

@@ -14,7 +14,7 @@ export default async function InvitationPage({ params }: { params: Promise<{ tok
     <>
       <h1 className="auth__title">
         {t.title}
-        {live ? `, ${live.user.firstName}` : ''}
+        {live?.user.firstName ? `, ${live.user.firstName}` : ''}
       </h1>
       {live ? (
         <>
@@ -25,6 +25,7 @@ export default async function InvitationPage({ params }: { params: Promise<{ tok
         <>
           <p className="form__error">{t.invalidToken}</p>
           <p className="auth__links">
+            <Link href="/mot-de-passe-oublie">{app.auth.reset.askNew}</Link>
             <Link href="/connexion">{app.auth.forgot.back}</Link>
           </p>
         </>

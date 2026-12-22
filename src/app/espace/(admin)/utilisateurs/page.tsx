@@ -6,6 +6,7 @@ import { app } from '@/i18n/app/fr';
 import { requireRole } from '@/lib/auth/guards';
 import { prisma } from '@/lib/db/prisma';
 import { formatDate } from '@/lib/utils/dates';
+import { displayName } from '@/lib/utils/user';
 
 export const metadata: Metadata = { title: app.users.title, robots: { index: false } };
 
@@ -43,14 +44,14 @@ export default async function UsersPage({ searchParams }: { searchParams: Promis
       </nav>
       <div className="list">
         {users.map((u) => (
-          <div key={u.id} className="list__item">
+          <div key={u.id} className="list__item member-row">
             <div className="list__main">
               <span className="list__title">
-                {u.firstName} {u.lastName}
+                {displayName(u)}
                 {u.id === me.id ? ` (${t.you})` : ''}
               </span>
               <span className="list__sub">
-                {u.email} · {app.labels.role[u.role]} · {u.lastLoginAt ? `${app.common.lastActivity} ${formatDate(u.lastLoginAt)}` : app.labels.userStatus.INVITED}
+                {u.firstName || u.lastName ? `${u.email} · ` : ''}{app.labels.role[u.role]} · {app.common.lastActivity} : {u.lastLoginAt ? formatDate(u.lastLoginAt) : app.common.never}
               </span>
             </div>
             <div className="list__aside">

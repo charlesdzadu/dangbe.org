@@ -349,6 +349,8 @@ model Enrollment {
   mentorId       String?          @map("mentor_id")
   status         EnrollmentStatus @default(ACTIVE)
   joinedAt       DateTime         @default(now()) @map("joined_at")
+  /// Self-reported monthly meetings in the three-month pilot. Null until reported.
+  pilotMeetings  Int?             @map("pilot_meetings")
   completedAt    DateTime?        @map("completed_at")
   /// Bumped on every participant write (progress, proof) and on login.
   /// The "inactive > 14 days" flag is computed from it at read time — no cron.
@@ -399,6 +401,10 @@ model CourseProgress {
   isRequired       Boolean          @default(true) @map("is_required")
   sortOrder        Int              @default(0) @map("sort_order")
   status           ProgressStatus   @default(NOT_STARTED)
+  /// Optional participant estimate while IN_PROGRESS. Completion still requires proof.
+  progressPercent  Int?             @map("progress_percent")
+  /// Earlier pilot curriculum. Keep the snapshot and all evidence outside current totals.
+  isLegacy         Boolean          @default(false) @map("is_legacy")
   startedAt        DateTime?        @map("started_at")
   completedAt      DateTime?        @map("completed_at")
   proofType        ProofType        @default(NONE) @map("proof_type")

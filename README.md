@@ -51,8 +51,19 @@ prisma/                schéma, migrations, seeds
 
 Un mentor voit tous les participants ; le champ « mentor » sert au filtre « mes participants ».
 
+## Pilote de trois mois
+
+Après connexion, **Mon parcours** ouvre le tableau de bord privé du participant. Il donne accès aux cinq cours externes, aux six modules Microsoft et aux transcriptions. Les quatre cours obligatoires représentent 76 h. La rencontre mensuelle obligatoire (environ 1 h à confirmer) et les 23 h facultatives se suivent séparément. Le volume indicatif annoncé de 84 h ne coïncide pas avec les quelque 79 h détaillées. Pour Novasavo, le pilote réserve 20 h au volet dont la ressource seule est estimée à 3–6 h.
+
+Le repère compare le temps écoulé entre les dates de la cohorte (fin de journée incluse, heure de Lomé) aux heures déclarées. Une progression sans pourcentage laisse un minimum connu. Le tableau de cohorte et son CSV distinguent la dernière déclaration de la dernière activité, qui inclut les connexions. L’équipe vérifie les preuves manuellement. Il n’y a ni synchronisation externe ni échéance par cours.
+
+Sur une base existante, après migration du schéma et génération du client Prisma, `pnpm db:pilot` synchronise uniquement le pilote `pilote-2026`. La commande installe le modèle dédié, ajoute les cours manquants et classe les sept anciennes ressources dans l’historique en lecture seule. Elle conserve les preuves, les progressions, les dates et les inscriptions. Elle ne crée aucun compte et n’envoie aucun message. Sur une base neuve, `pnpm db:seed` inclut cette synchronisation.
+
 ## Runbook bénévoles
 
+- **Inscrire des participants déjà admis** (administrateur) — Dans **Espace → Cohortes → Cohorte pilote 2026 → Inscrire des participants**, collez jusqu’à 100 adresses distinctes, puis confirmez. Une cohorte prévue ou active doit avoir un modèle contenant des cours. L’inscription copie ces cours sans créer de candidature ni envoyer d’e-mail. Les comptes de l’équipe et les comptes désactivés sont signalés et ignorés. Une nouvelle saisie de la même adresse conserve le parcours existant.
+- **Premier accès et récupération** — Depuis `/connexion`, choisir **Première connexion ou mot de passe oublié ?** et saisir l’adresse inscrite. Seul le dernier lien demandé est utilisable, pendant 30 minutes. Un participant invité avec une inscription active peut créer son mot de passe. Un compte actif peut le réinitialiser. Le participant arrive sur **Mon parcours** et peut compléter son nom dans **Paramètres**.
+- **Déclarer son avancement** — Pour chaque cours, choisir **Pas commencé**, **En cours** (1 à 99 % facultatif) ou **Terminé** (preuve HTTPS), puis enregistrer. Le mentor voit la progression et valide les preuves. La barre distingue l’avancement déclaré et les preuves validées, pondérés par la durée des cours obligatoires.
 - **Inviter un mentor ou un admin** : Espace → Utilisateurs → Inviter. La personne reçoit un lien valable 7 jours ; « Renvoyer l'invitation » en génère un nouveau.
 - **Admettre un candidat** : Candidatures → la fiche → Décision (admin) → choisir la cohorte. Le compte participant est créé, son parcours copié depuis le modèle de la cohorte, l'invitation envoyée.
 - **Créer une cohorte** : Cohortes → Nouvelle cohorte. Le type doit correspondre au modèle choisi.

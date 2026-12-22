@@ -5,6 +5,7 @@ import { ArrowRight } from '@/components/icons';
 
 type FieldProps = {
   name: string;
+  id?: string;
   label: string;
   help?: string;
   error?: string;
@@ -23,8 +24,7 @@ type FieldProps = {
   readOnly?: boolean;
 };
 
-export function Field({ name, label, help, error, as = 'input', type = 'text', ...rest }: FieldProps) {
-  const id = `f-${name}`;
+export function Field({ name, id = `f-${name}`, label, help, error, as = 'input', type = 'text', ...rest }: FieldProps) {
   const describedBy = [help ? `${id}-help` : '', error ? `${id}-err` : ''].filter(Boolean).join(' ') || undefined;
   const common = {
     id,

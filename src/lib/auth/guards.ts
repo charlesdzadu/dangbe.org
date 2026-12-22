@@ -5,6 +5,13 @@ import { getCurrentUser, type SessionUser } from './session';
 
 export const LOGIN_PATH = '/connexion';
 export const APP_HOME = '/espace';
+export const PARTICIPANT_HOME = '/espace/mon-parcours';
+
+/** Go straight to the participant's courses while respecting an explicit private return path. */
+export function loginDestination(role: Role, next?: string) {
+  const path = safeNext(next);
+  return role === 'PARTICIPANT' && path === APP_HOME ? PARTICIPANT_HOME : path;
+}
 
 /** Signed in, or off to the login page. */
 export async function requireUser(): Promise<SessionUser> {

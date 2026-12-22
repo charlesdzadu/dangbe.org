@@ -1,5 +1,6 @@
 import { PrismaClient } from '@prisma/client';
 import bcrypt from 'bcryptjs';
+import { syncPilot } from './pilot';
 import { COMPETENCIES, COURSES, TEMPLATES } from './seed-data';
 
 /**
@@ -15,7 +16,7 @@ async function main() {
   for (const [i, c] of COMPETENCIES.entries()) {
     const row = await prisma.competency.upsert({
       where: { slug: c.slug },
-      update: { nameFr: c.nameFr, nameEn: c.nameEn, descriptionFr: c.descriptionFr, sortOrder: i },
+      update: {},
       create: { slug: c.slug, nameFr: c.nameFr, nameEn: c.nameEn, descriptionFr: c.descriptionFr, sortOrder: i },
     });
     competencyIds.set(c.slug, row.id);
@@ -26,11 +27,11 @@ async function main() {
     const { competencies, ...data } = course;
     const row = await prisma.courseResource.upsert({
       where: { slug: course.slug },
-      update: data,
+      update: {},
       create: data,
     });
     courseIds.set(course.slug, row.id);
-    await prisma.competencyCourse.deleteMany({ where: { courseId: row.id } });
+    if (await prisma.competencyCourse.count({ where: { courseId: row.id } })) continue;
     await prisma.competencyCourse.createMany({
       data: competencies.map((slug, i) => ({
         courseId: row.id,
@@ -40,16 +41,14 @@ async function main() {
     });
   }
 
-  const templateIds = new Map<string, string>();
   for (const template of TEMPLATES) {
     const { items, ...data } = template;
     const row = await prisma.pathwayTemplate.upsert({
       where: { slug: template.slug },
-      update: { ...data, isDefault: true },
+      update: {},
       create: { ...data, isDefault: true },
     });
-    templateIds.set(template.slug, row.id);
-    await prisma.pathwayTemplateItem.deleteMany({ where: { templateId: row.id } });
+    if (await prisma.pathwayTemplateItem.count({ where: { templateId: row.id } })) continue;
     await prisma.pathwayTemplateItem.createMany({
       data: items.map(([competencySlug, courseSlug], i) => ({
         templateId: row.id,
@@ -62,26 +61,9 @@ async function main() {
   }
 
   // ---- the pilot cohort ---------------------------------------------------
-  const cohort = await prisma.cohort.upsert({
-    where: { slug: 'pilote-2026' },
-    update: {},
-    create: {
-      slug: 'pilote-2026',
-      name: 'Cohorte pilote 2026',
-      pathwayType: 'SHORT',
-      pathwayTemplateId: mustGet(templateIds, 'parcours-court'),
-      startDate: new Date('2026-11-02T00:00:00Z'),
-      endDate: new Date('2027-01-31T00:00:00Z'),
-      status: 'PLANNED',
-      description: 'La première promotion : suivi rapproché, retours attendus sur chaque cours.',
-    },
-  });
-
-  console.log(
-    `Seeded ${competencyIds.size} competencies, ${courseIds.size} courses, ${templateIds.size} templates, cohort "${cohort.name}".`,
-  );
-
-  if (process.env.SEED_DEMO === '1') await seedDemo(cohort.id, mustGet(templateIds, 'parcours-court'));
+  const { cohort, template } = await prisma.$transaction(tx => syncPilot(tx, true), { timeout: 30000 });
+  console.log(`Seeded curriculum and cohort "${cohort.name}".`);
+  if (process.env.SEED_DEMO === '1') await seedDemo(cohort.id, template.id);
 }
 
 async function seedDemo(cohortId: string, templateId: string) {
@@ -119,8 +101,8 @@ async function seedDemo(cohortId: string, templateId: string) {
   });
 
   const items = await prisma.pathwayTemplateItem.findMany({ where: { templateId }, orderBy: { sortOrder: 'asc' } });
-  await prisma.courseProgress.deleteMany({ where: { enrollmentId: enrollment.id } });
   await prisma.courseProgress.createMany({
+    skipDuplicates: true,
     data: items.map((item, i) => ({
       enrollmentId: enrollment.id,
       courseId: item.courseId,
@@ -173,7 +155,7 @@ async function seedDemo(cohortId: string, templateId: string) {
           'Je veux être prêt pour un premier poste dans une entreprise internationale. J’ai suivi une licence de gestion et je manque de pratique sur les outils numériques et la communication professionnelle. Je suis disponible chaque soir et prêt à donner mon avis sur le programme.',
         deviceAccess: 'SMARTPHONE_ONLY',
         internetAccess: 'MOBILE_DATA',
-        hoursPerWeek: 8,
+        hoursPerWeek: 7,
         pathwayPreference: 'SHORT',
         feedbackWilling: true,
         frenchLevel: 'NATIVE',

@@ -1,5 +1,6 @@
 import { getCurrentUser } from '@/lib/auth/session';
 import { cohortDashboard } from '@/lib/queries/cohort-dashboard';
+import { PILOT_COHORT } from '@/lib/pilot';
 import { formatDate } from '@/lib/utils/dates';
 
 export const runtime = 'nodejs';
@@ -15,7 +16,31 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
   const data = await cohortDashboard(id);
   if (!data) return new Response('Not found', { status: 404 });
 
-  const header = ['Prénom', 'Nom', 'E-mail', 'Statut', 'Mentor', 'Cours requis', 'Déclarés', 'Validés', '% validé', 'Preuves en attente', 'Dernière activité', 'Inactif'];
+  const pilot = data.cohort.slug === PILOT_COHORT;
+  const header = [
+    'Prénom',
+    'Nom',
+    'E-mail',
+    'Statut',
+    'Mentor',
+    'Cours requis',
+    'Terminés déclarés',
+    'Preuves validées (cours requis)',
+    'En cours',
+    'Heures obligatoires',
+    '% déclaré (pondéré)',
+    'Déclaration partielle sans %',
+    '% validé (pondéré)',
+    'Début',
+    'Fin',
+    '% attendu (indicatif)',
+    'Rythme des cours',
+    ...(pilot ? ['Rencontres déclarées sur 3'] : []),
+    'Preuves en attente',
+    'Dernière déclaration',
+    'Dernière activité',
+    'Inactif',
+  ];
   const lines = data.rows.map(({ enrollment: e, summary, inactive }) =>
     [
       e.user.firstName,
@@ -26,8 +51,18 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
       summary.required,
       summary.declared,
       summary.validated,
-      summary.pct,
+      summary.ongoing,
+      summary.hours,
+      summary.reportedPct,
+      summary.unspecified ? 'oui' : 'non',
+      summary.approvedPct,
+      formatDate(data.cohort.startDate),
+      formatDate(data.cohort.endDate),
+      summary.expectedPct,
+      summary.label,
+      ...(pilot ? [e.pilotMeetings] : []),
       summary.pending,
+      e.activity[0] ? formatDate(e.activity[0].createdAt) : '',
       e.lastActivityAt ? formatDate(e.lastActivityAt) : '',
       inactive ? 'oui' : 'non',
     ]

@@ -1,7 +1,9 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import type { CSSProperties } from 'react';
+import { CourseHistory, TrackingBars, TrackingNote, MeetingCount } from '@/components/app/course-tracking';
+import { MicrosoftResources } from '@/components/app/microsoft-resources';
+import { PILOT_COHORT, MICROSOFT_SLUG } from '@/lib/pilot';
 import { assignMentor, setEnrollmentStatus } from '@/actions/cohort';
 import { StatusBadge } from '@/components/app/badge';
 import { EvaluationForm, NoteForm } from '@/components/forms/participant-forms';
@@ -9,11 +11,12 @@ import { ProofDecision } from '@/components/forms/proof-decision';
 import { ExternalLink } from '@/components/icons';
 import { app } from '@/i18n/app/fr';
 import { requireRole } from '@/lib/auth/guards';
-import { computeProgress, isInactive } from '@/lib/progress';
+import { trackCourses, isInactive } from '@/lib/progress';
 import { teamMembers } from '@/lib/queries/cohort-dashboard';
 import { groupByCompetency, participantDetail } from '@/lib/queries/participant';
 import { ENROLLMENT_STATUSES } from '@/lib/validation/cohort';
 import { daysAgo, formatDate, formatDateTime } from '@/lib/utils/dates';
+import { displayName } from '@/lib/utils/user';
 
 export const metadata: Metadata = { title: app.participant.title, robots: { index: false } };
 
@@ -23,12 +26,12 @@ export default async function ParticipantPage({ params }: { params: Promise<{ id
   const e = await participantDetail(id);
   if (!e) notFound();
   const t = app.participant;
-  const summary = computeProgress(e.progress);
-  const groups = groupByCompetency(e.progress);
+  const summary = trackCourses(e, e.cohort);
+  const groups = groupByCompetency(e.progress.filter(row => !row.isLegacy));
   const mentors = user.role === 'ADMIN' ? await teamMembers() : [];
   const competencies = groups.map((g) => ({ id: g.competency.id, nameFr: g.competency.nameFr }));
   const days = daysAgo(e.lastActivityAt);
-  const inactive = e.status === 'ACTIVE' && isInactive(e.lastActivityAt);
+  const inactive = e.user.status === 'ACTIVE' && e.status === 'ACTIVE' && isInactive(e.lastActivityAt);
 
   return (
     <div className="page">
@@ -38,13 +41,13 @@ export default async function ParticipantPage({ params }: { params: Promise<{ id
         <Link href={`/espace/cohortes/${e.cohort.id}`}>{e.cohort.name}</Link>
         <span aria-hidden="true"> · </span>
         <span aria-current="page">
-          {e.user.firstName} {e.user.lastName}
+          {displayName(e.user)}
         </span>
       </nav>
       <header className="page__head">
         <div>
           <h1>
-            {e.user.firstName} {e.user.lastName}
+            {displayName(e.user)}
           </h1>
           <p className="muted">
             <a href={`mailto:${e.user.email}`}>{e.user.email}</a>
@@ -54,8 +57,7 @@ export default async function ParticipantPage({ params }: { params: Promise<{ id
         </div>
         <div className="page__actions">
           {inactive ? <span className="badge badge--danger">{app.cohorts.dashboard.inactive}</span> : null}
-          {e.user.status === 'INVITED' ? <StatusBadge kind="userStatus" value="INVITED" /> : null}
-          <StatusBadge kind="enrollmentStatus" value={e.status} />
+          {e.user.status !== 'ACTIVE' ? <StatusBadge kind="userStatus" value={e.user.status} /> : <StatusBadge kind="enrollmentStatus" value={e.status} />}
         </div>
       </header>
 
@@ -63,12 +65,10 @@ export default async function ParticipantPage({ params }: { params: Promise<{ id
         <div className="page">
           <section className="panel">
             <h2>{t.progress}</h2>
-            <div className="bar" aria-label={`${summary.pct} %`}>
-              <span style={{ '--pct': `${summary.pct}%` } as CSSProperties} />
-            </div>
-            <p className="muted">
-              {summary.validated} {t.validated} · {summary.declared} {t.declared} · {summary.required} {t.required}
-            </p>
+            <p className="list__sub">Du {formatDate(e.cohort.startDate)} au {formatDate(e.cohort.endDate)} · Avancement déclaré par le participant, sans synchronisation externe.</p>
+            <TrackingNote cohort={e.cohort} />
+            <TrackingBars summary={summary} />
+            {e.cohort.slug === PILOT_COHORT && <MeetingCount count={e.pilotMeetings} />}
           </section>
 
           {groups.map((g) => (
@@ -76,11 +76,11 @@ export default async function ParticipantPage({ params }: { params: Promise<{ id
               <h2>{g.competency.nameFr}</h2>
               <div className="list">
                 {g.rows.map((row) => (
-                  <div key={row.id} className="list__item">
+                  <div key={row.id} className="list__item course-row">
                     <div className="list__main">
                       <span className="list__title">
-                        {row.course.title}
-                        {!row.isRequired ? ` (${app.common.optional.toLowerCase()})` : ''}
+                        <a className="link-ink" href={row.course.url} target="_blank" rel="noopener noreferrer">{row.course.title} <ExternalLink size={12} /></a>
+                        {' · '}{row.isRequired ? 'Obligatoire' : 'Facultatif'}
                       </span>
                       <span className="list__sub">
                         {row.course.provider} · {t.languageOf[row.course.language]} · {row.course.estimatedHours} {t.hours}
@@ -95,10 +95,13 @@ export default async function ParticipantPage({ params }: { params: Promise<{ id
                         {row.validationStatus === 'VALIDATED' && row.validatedBy ? ` · ${t.validatedBy} ${row.validatedBy.firstName} ${row.validatedBy.lastName}` : ''}
                         {row.validationStatus === 'REJECTED' && row.validationNote ? ` · ${row.validationNote}` : ''}
                       </span>
+                      {row.course.description && <span className="list__sub">{row.course.description}</span>}
+                      {row.course.slug === MICROSOFT_SLUG && <MicrosoftResources />}
                       {row.validationStatus === 'PENDING' ? <ProofDecision id={row.id} /> : null}
                     </div>
                     <div className="list__aside">
                       <StatusBadge kind="progressStatus" value={row.status} />
+                      {row.progressPercent !== null ? <strong>{row.progressPercent} %</strong> : null}
                       {row.validationStatus !== 'NONE' ? <StatusBadge kind="validationStatus" value={row.validationStatus} /> : null}
                     </div>
                   </div>
@@ -107,6 +110,7 @@ export default async function ParticipantPage({ params }: { params: Promise<{ id
             </section>
           ))}
 
+          <CourseHistory rows={e.progress} />
           <section className="panel">
             <h2>{t.activity}</h2>
             <ul className="log">

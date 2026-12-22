@@ -1,8 +1,3 @@
-/**
- * The curriculum the pilot starts from. Titles and URLs are the providers'
- * own and MUST be re-checked by a human before the pilot (providers rename
- * and move courses). The employer survey will reshape this list.
- */
 export const COMPETENCIES = [
   { slug: 'culture-numerique', nameFr: 'Culture numérique', nameEn: 'Digital literacy', descriptionFr: 'Travailler avec les outils du bureau moderne : messagerie, documents partagés, tableurs, visioconférence.' },
   { slug: 'pensee-critique', nameFr: 'Pensée critique', nameEn: 'Critical thinking', descriptionFr: 'Évaluer une information, distinguer un fait d’une opinion, argumenter avec des preuves.' },
@@ -52,7 +47,7 @@ export type TemplateSeed = {
   items: readonly (readonly [string, string])[];
 };
 
-const SHORT_ITEMS = [
+export const LEGACY_SHORT_ITEMS = [
   ['culture-numerique', 'google-fondamentaux-marketing-numerique'],
   ['pensee-critique', 'openclassrooms-developpez-votre-esprit-critique'],
   ['resolution-de-problemes', 'coursera-creative-problem-solving'],
@@ -63,7 +58,7 @@ const SHORT_ITEMS = [
 ] as const;
 
 const MEDIUM_ITEMS = [
-  ...SHORT_ITEMS,
+  ...LEGACY_SHORT_ITEMS,
   ['pensee-critique', 'edx-critical-thinking-problem-solving'],
   ['raisonnement-logique', 'coursera-introduction-to-logic'],
   ['culture-numerique', 'pix-competences-numeriques'],
@@ -73,7 +68,6 @@ const MEDIUM_ITEMS = [
 const LONG_ITEMS = [...MEDIUM_ITEMS, ['culture-numerique', 'microsoft-digital-literacy']] as const;
 
 export const TEMPLATES: readonly TemplateSeed[] = [
-  { slug: 'parcours-court', name: 'Parcours court', type: 'SHORT', targetWeeks: 12, descriptionFr: 'Un cours par compétence, en français d’abord. Environ 100 heures, soit 8 heures par semaine.', items: SHORT_ITEMS },
-  { slug: 'parcours-moyen', name: 'Parcours moyen', type: 'MEDIUM', targetWeeks: 24, descriptionFr: 'Le parcours court, approfondi par un second cours sur les compétences clés. Quelques heures par semaine.', items: MEDIUM_ITEMS },
-  { slug: 'parcours-long', name: 'Parcours long', type: 'LONG', targetWeeks: 40, descriptionFr: 'Tous les cours du catalogue, sans date butoir.', items: LONG_ITEMS },
+  { slug: 'parcours-moyen', name: 'Parcours moyen', type: 'MEDIUM', targetWeeks: 24, descriptionFr: 'Des cours supplémentaires pour approfondir les compétences clés. Quelques heures par semaine.', items: MEDIUM_ITEMS },
+  { slug: 'parcours-long', name: 'Parcours long', type: 'LONG', targetWeeks: 40, descriptionFr: 'Un parcours approfondi, sans date butoir.', items: LONG_ITEMS },
 ];

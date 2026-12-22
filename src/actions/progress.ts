@@ -7,7 +7,8 @@ import { requireRole } from '@/lib/auth/guards';
 import { prisma } from '@/lib/db/prisma';
 import { sendMail } from '@/lib/email/send';
 import { proofValidated } from '@/lib/email/templates/application';
-import { progressSchema, validateProofSchema } from '@/lib/validation/progress';
+import { PILOT_COHORT } from '@/lib/pilot';
+import { meetingSchema, progressSchema, validateProofSchema } from '@/lib/validation/progress';
 
 /**
  * A participant declares where they stand on one course. COMPLETED needs a
@@ -20,7 +21,7 @@ export async function upsertCourseProgress(_prev: ActionResult | undefined, form
   if (!parsed.ok) return { ok: false, fieldErrors: parsed.fieldErrors };
   const d = parsed.data;
   const row = await prisma.courseProgress.findUnique({ where: { id: d.courseProgressId }, include: { enrollment: true } });
-  if (!row || row.enrollment.userId !== user.id) return { ok: false, formError: 'notFound' };
+  if (!row || row.isLegacy || row.enrollment.userId !== user.id) return { ok: false, formError: 'notFound' };
   if (row.enrollment.status !== 'ACTIVE') return { ok: false, formError: 'enrollmentClosed' };
   if (row.validationStatus === 'VALIDATED') return { ok: false, formError: 'locked' };
 
@@ -65,18 +66,25 @@ export async function upsertCourseProgress(_prev: ActionResult | undefined, form
             validationNote: null,
           };
 
-  await prisma.$transaction(async (tx) => {
-    await tx.courseProgress.update({ where: { id: row.id }, data });
+  const saved = await prisma.$transaction(async (tx) => {
+    const changed = await tx.courseProgress.updateMany({
+      where: { id: row.id, isLegacy: false, validationStatus: { not: 'VALIDATED' }, enrollment: { userId: user.id, status: 'ACTIVE' } },
+      data: { ...data, progressPercent: d.progressPercent ?? null },
+    });
+    if (!changed.count) return false;
     await tx.enrollment.update({ where: { id: row.enrollmentId }, data: { lastActivityAt: now } });
     await logActivity(tx, {
       type: d.status === 'COMPLETED' ? 'PROOF_SUBMITTED' : 'PROGRESS_UPDATED',
       actorId: user.id,
       enrollmentId: row.enrollmentId,
       subjectUserId: user.id,
-      payload: { courseId: row.courseId, status: d.status },
+      payload: { courseId: row.courseId, status: d.status, progressPercent: d.progressPercent ?? null },
     });
+    return true;
   });
+  if (!saved) return { ok: false, formError: 'stale' };
   revalidatePath('/espace/mon-parcours');
+  revalidatePath(`/espace/cohortes/${row.enrollment.cohortId}`);
   revalidatePath(`/espace/participants/${row.enrollmentId}`);
   revalidatePath('/espace/validations');
   return { ok: true };
@@ -92,14 +100,15 @@ export async function validateProof(_prev: ActionResult | undefined, formData: F
     where: { id: d.courseProgressId },
     include: { course: true, enrollment: { include: { user: true } } },
   });
-  if (!row) return { ok: false, formError: 'notFound' };
-  if (row.validationStatus !== 'PENDING' && d.decision === 'VALIDATED' && row.status !== 'COMPLETED') return { ok: false, formError: 'notPending' };
+  if (!row || row.isLegacy) return { ok: false, formError: 'notFound' };
+  if (row.validationStatus !== 'PENDING' || row.status !== 'COMPLETED') return { ok: false, formError: 'notPending' };
 
-  await prisma.$transaction(async (tx) => {
-    await tx.courseProgress.update({
-      where: { id: row.id },
+  const reviewed = await prisma.$transaction(async (tx) => {
+    const changed = await tx.courseProgress.updateMany({
+      where: { id: row.id, isLegacy: false, validationStatus: 'PENDING', updatedAt: row.updatedAt },
       data: { validationStatus: d.decision, validatedById: actor.id, validatedAt: new Date(), validationNote: d.note ?? null },
     });
+    if (!changed.count) return false;
     await logActivity(tx, {
       type: d.decision === 'VALIDATED' ? 'PROOF_VALIDATED' : 'PROOF_REJECTED',
       actorId: actor.id,
@@ -107,7 +116,9 @@ export async function validateProof(_prev: ActionResult | undefined, formData: F
       subjectUserId: row.enrollment.userId,
       payload: { courseId: row.courseId, note: d.note ?? null },
     });
+    return true;
   });
+  if (!reviewed) return { ok: false, formError: 'notPending' };
 
   try {
     const u = row.enrollment.user;
@@ -122,5 +133,30 @@ export async function validateProof(_prev: ActionResult | undefined, formData: F
   revalidatePath(`/espace/participants/${row.enrollmentId}`);
   revalidatePath(`/espace/cohortes/${row.enrollment.cohortId}`);
   revalidatePath('/espace/mon-parcours');
+  return { ok: true };
+}
+
+/** Meeting attendance is a declaration, never a course or a validated proof. */
+export async function reportMeetings(_prev: ActionResult | undefined, formData: FormData): Promise<ActionResult> {
+  const participant = await requireRole('PARTICIPANT');
+  const parsed = parseForm(meetingSchema, formData);
+  if (!parsed.ok) return { ok: false, formError: 'invalid' };
+  const { enrollmentId, attended } = parsed.data;
+  const saved = await prisma.$transaction(async tx => {
+    const changed = await tx.enrollment.updateMany({
+      where: { id: enrollmentId, userId: participant.id, status: 'ACTIVE', cohort: { slug: PILOT_COHORT } },
+      data: { pilotMeetings: attended, lastActivityAt: new Date() },
+    });
+    if (!changed.count) return false;
+    await logActivity(tx, {
+      actorId: participant.id, subjectUserId: participant.id, enrollmentId,
+      type: 'PROGRESS_UPDATED', payload: { pilotMeetings: attended },
+    });
+    return true;
+  });
+  if (!saved) return { ok: false, formError: 'enrollmentClosed' };
+  revalidatePath('/espace/mon-parcours');
+  revalidatePath(`/espace/participants/${enrollmentId}`);
+  revalidatePath('/espace/cohortes/[id]', 'page');
   return { ok: true };
 }

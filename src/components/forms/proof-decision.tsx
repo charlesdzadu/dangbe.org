@@ -15,7 +15,8 @@ export function ProofDecision({ id }: { id: string }) {
   return (
     <form action={formAction} className="form" noValidate>
       <input type="hidden" name="courseProgressId" value={id} />
-      <Field name="note" label={t.rejectNote} error={err('note')} maxLength={1000} />
+      <Field id={`note-${id}`} name="note" label={t.rejectNote} error={err('note')} maxLength={1000} />
+      {state && !state.ok && state.formError && <p role="alert" className="form__error">{t.errors.notPending}</p>}
       <div className="form__actions">
         <button type="submit" name="decision" value="VALIDATED" className="btn btn-ink btn-sm">
           {t.validate}

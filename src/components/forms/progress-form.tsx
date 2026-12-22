@@ -18,12 +18,14 @@ const STATUSES: Status[] = ['NOT_STARTED', 'IN_PROGRESS', 'COMPLETED'];
  * as the DOM default (`defaultSelected`) makes that reset land on it, and
  * the server's fresh `status` prop re-syncs it after the refresh.
  */
-export function ProgressForm({ id, status, proofUrl }: { id: string; status: Status; proofUrl: string | null }) {
+export function ProgressForm({ id, status, progressPercent, proofUrl }: { id: string; status: Status; progressPercent: number | null; proofUrl: string | null }) {
   const t = app.myPath;
   const [current, setCurrent] = useState<Status>(status);
   const selectRef = useRef<HTMLSelectElement>(null);
-  const [state, formAction] = useActionState<ActionResult | undefined, FormData>(upsertCourseProgress, undefined);
-  const err = fieldErrorFor(state && !state.ok ? state.fieldErrors : undefined, app.errors);
+  const [editing, setEditing] = useState(false);
+  const [result, formAction, pending] = useActionState<ActionResult | undefined, FormData>(upsertCourseProgress, undefined);
+  const state = editing || pending ? undefined : result;
+  const err = fieldErrorFor(state && !state.ok ? state.fieldErrors : undefined, { ...app.errors, range: t.percentError });
   const formError = state && !state.ok && state.formError ? (app.participant.errors as Record<string, string>)[state.formError] ?? app.common.unknownError : undefined;
 
   const markDefault = (value: Status) => {
@@ -39,7 +41,7 @@ export function ProgressForm({ id, status, proofUrl }: { id: string; status: Sta
   }, [status]);
 
   return (
-    <form action={formAction} className="form" noValidate>
+    <form action={formAction} className="form" noValidate onChange={() => setEditing(true)} onSubmit={() => setEditing(false)}>
       <input type="hidden" name="courseProgressId" value={id} />
       <div className="form__inline">
         <div className="field">
@@ -65,14 +67,18 @@ export function ProgressForm({ id, status, proofUrl }: { id: string; status: Sta
             ))}
           </select>
         </div>
+        {current === 'IN_PROGRESS' ? (
+          <Field key="percent" id={`percent-${id}`} name="progressPercent" type="number" label={t.percent} error={err('progressPercent')}
+            defaultValue={progressPercent ?? ''} inputMode="numeric" min={1} max={99} step={1} placeholder="1 – 99" />
+        ) : null}
         {current === 'COMPLETED' ? (
-          <Field name="proofUrl" type="url" label={t.proofUrl} help={t.proofHelp} error={err('proofUrl')} defaultValue={proofUrl ?? ''} inputMode="url" placeholder="https://" />
+          <Field key="proof" id={`proof-${id}`} name="proofUrl" type="url" label={t.proofUrl} help={t.proofHelp} error={err('proofUrl')} defaultValue={proofUrl ?? ''} inputMode="url" placeholder="https://" />
         ) : null}
         <div className="form__actions">
           <SubmitButton label={t.save} className="btn btn-ink btn-sm" arrow={false} />
         </div>
       </div>
-      {state?.ok ? <p className="form__success">{t.saved}</p> : null}
+      {state?.ok ? <p role="status" className="form__success">{t.saved}</p> : null}
       {formError ? (
         <p className="form__error" role="alert">
           {formError}

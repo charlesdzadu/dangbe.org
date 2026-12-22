@@ -35,10 +35,16 @@ export async function peekAuthToken(purpose: AuthTokenPurpose, raw: string) {
   if (!raw || raw.length > 128) return null;
   const token = await prisma.authToken.findUnique({ where: { tokenHash: hashToken(raw) }, include: { user: true } });
   if (!token || token.purpose !== purpose || token.consumedAt || token.expiresAt < new Date()) return null;
+  if (token.user.status !== (purpose === 'INVITE' ? 'INVITED' : 'ACTIVE')) return null;
   return token;
 }
 
-/** Marks the token consumed inside the caller's transaction. */
+/** Only the first submission of a still-live link may change the password. */
 export async function consumeAuthToken(tx: Tx, tokenId: string) {
-  await tx.authToken.update({ where: { id: tokenId }, data: { consumedAt: new Date() } });
+  const now = new Date();
+  const result = await tx.authToken.updateMany({
+    where: { id: tokenId, consumedAt: null, expiresAt: { gt: now } },
+    data: { consumedAt: now },
+  });
+  return result.count === 1;
 }

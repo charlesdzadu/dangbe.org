@@ -33,3 +33,86 @@ export function isInactive(lastActivityAt: Date | null, now = new Date()): boole
   const ms = now.getTime() - lastActivityAt.getTime();
   return ms > INACTIVE_AFTER_DAYS * 24 * 60 * 60 * 1000;
 }
+
+type TrackedRow = ProgressRow & {
+  progressPercent: number | null;
+  completedAt: Date | null;
+  isLegacy: boolean;
+  course: { estimatedHours: number };
+};
+
+export const paceLabels = {
+  upcoming: 'Avant le début',
+  onTrack: 'Dans le rythme',
+  behind: 'Sous le rythme indicatif',
+  overdue: 'Échéance dépassée',
+  unknown: 'Avancement à préciser',
+  complete: 'Cours déclarés terminés',
+  onTime: 'Cours terminés dans les délais',
+  late: 'Cours terminés après échéance',
+  paused: 'En pause',
+  dropped: 'Parcours arrêté',
+  unavailable: 'Rythme non calculable',
+};
+
+/**
+ * Estimated share of required course hours. No provider telemetry.
+ * The end date includes the full day in Lomé (UTC). There are no per-course deadlines.
+ */
+export function trackCourses(
+  enrollment: { status: string; progress: readonly TrackedRow[] },
+  cohort: { startDate: Date; endDate: Date },
+  now = new Date(),
+) {
+  const current = enrollment.progress.filter((r) => !r.isLegacy);
+  const summary = computeProgress(current);
+  const required = current.filter((r) => r.isRequired);
+  const ongoing = required.filter((r) => r.status === 'IN_PROGRESS');
+  const unspecified = ongoing.some((r) => r.progressPercent === null);
+  const hours = required.reduce((total, r) => total + r.course.estimatedHours, 0);
+  const reported = required.reduce((sum, r) => {
+    const percent =
+      r.status === 'COMPLETED' ? 100 : r.status === 'IN_PROGRESS' ? (r.progressPercent ?? 0) : 0;
+    return sum + percent * r.course.estimatedHours;
+  }, 0);
+  const approved = required.reduce(
+    (sum, r) => sum + (r.validationStatus === 'VALIDATED' ? r.course.estimatedHours : 0),
+    0,
+  );
+  const start = cohort.startDate.getTime();
+  const end = cohort.endDate.getTime() + 86_400_000;
+  const time = now.getTime();
+  const valid = hours > 0 && end > start;
+  const elapsed = valid ? Math.min(1, Math.max(0, (time - start) / (end - start))) : 0;
+  const expectedPct = valid ? Math.floor(elapsed * 100) : null;
+  const reportedPct = hours ? Math.floor(reported / hours) : 0;
+  const approvedPct = hours ? Math.floor((100 * approved) / hours) : 0;
+
+  function pace(): keyof typeof paceLabels {
+    if (enrollment.status === 'DROPPED') return 'dropped';
+    if (enrollment.status === 'PAUSED') return 'paused';
+    if (expectedPct === null) return 'unavailable';
+    if (time < start) return 'upcoming';
+    if (summary.declared === summary.required) {
+      if (required.some((r) => r.completedAt && r.completedAt.getTime() >= end)) return 'late';
+      return required.every((r) => r.completedAt) ? 'onTime' : 'complete';
+    }
+    if (time >= end) return 'overdue';
+    if (reportedPct >= expectedPct) return 'onTrack';
+    return unspecified ? 'unknown' : 'behind';
+  }
+  const status = pace();
+  return {
+    ...summary,
+    hours,
+    ongoing: ongoing.length,
+    unspecified,
+    reportedPct,
+    approvedPct,
+    expectedPct,
+    pace: status,
+    label: paceLabels[status],
+  };
+}
+
+export type CourseTracking = ReturnType<typeof trackCourses>;

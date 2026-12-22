@@ -28,9 +28,10 @@ export async function sendMail(mail: Mail): Promise<SendOutcome> {
     console.log(`\n[mail:console] to=${mail.to.email} subject="${mail.subject}"\n${mail.text}\n`);
     return { transport: 'console' };
   }
+  const name = mail.to.name?.trim();
   const { messageId } = await sendWithResend(apiKey, {
     from: `${FROM_NAME} <${FROM_ADDRESS}>`,
-    to: [mail.to.name ? `${mail.to.name} <${mail.to.email}>` : mail.to.email],
+    to: [name ? `${name} <${mail.to.email}>` : mail.to.email],
     subject: mail.subject,
     html: mail.html,
     text: mail.text,

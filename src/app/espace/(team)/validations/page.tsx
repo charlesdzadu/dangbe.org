@@ -6,6 +6,7 @@ import { app } from '@/i18n/app/fr';
 import { requireRole } from '@/lib/auth/guards';
 import { pendingProofs } from '@/lib/queries/participant';
 import { formatDate } from '@/lib/utils/dates';
+import { displayName } from '@/lib/utils/user';
 
 export const metadata: Metadata = { title: app.validations.title, robots: { index: false } };
 
@@ -39,7 +40,7 @@ export default async function ValidationsPage({ searchParams }: { searchParams: 
               <div className="list__main">
                 <span className="list__title">
                   <Link href={`/espace/participants/${row.enrollment.id}`} className="link-ink">
-                    {row.enrollment.user.firstName} {row.enrollment.user.lastName}
+                    {displayName(row.enrollment.user)}
                   </Link>{' '}
                   · {row.course.title}
                 </span>

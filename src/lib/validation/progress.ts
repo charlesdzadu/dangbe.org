@@ -1,3 +1,4 @@
+import { PILOT_MEETINGS } from '../pilot';
 import { z } from 'zod';
 
 export const PROGRESS_STATUSES = ['NOT_STARTED', 'IN_PROGRESS', 'COMPLETED'] as const;
@@ -8,8 +9,10 @@ export const progressSchema = z
   .object({
     courseProgressId: z.uuid({ error: 'invalid' }),
     status: z.enum(PROGRESS_STATUSES, { error: 'required' }),
+    progressPercent: z.string({ error: 'range' }).regex(/^[1-9]\d?$/, { error: 'range' }).transform(Number).optional(),
     proofUrl: z.string().trim().max(500, { error: 'tooLong' }).optional(),
   })
+  .refine((d) => d.status === 'IN_PROGRESS' || d.progressPercent === undefined, { error: 'range', path: ['progressPercent'] })
   .refine((d) => d.status !== 'COMPLETED' || (!!d.proofUrl && https.test(d.proofUrl)), { error: 'url', path: ['proofUrl'] });
 
 export const validateProofSchema = z
@@ -31,4 +34,9 @@ export const noteSchema = z.object({
   enrollmentId: z.uuid({ error: 'invalid' }),
   body: z.string({ error: 'required' }).trim().min(1, { error: 'required' }).max(2000, { error: 'tooLong' }),
   visibleToParticipant: z.boolean().default(false),
+});
+
+export const meetingSchema = z.object({
+  enrollmentId: z.uuid(),
+  attended: z.string().regex(/^\d+$/).transform(Number).pipe(z.number().int().min(0).max(PILOT_MEETINGS)),
 });

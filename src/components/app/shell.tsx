@@ -5,6 +5,7 @@ import { LogOut } from '@/components/icons';
 import { app } from '@/i18n/app/fr';
 import type { SessionUser } from '@/lib/auth/session';
 import { ShellNav, type NavItem } from './shell-nav';
+import { displayName } from '@/lib/utils/user';
 
 /** The signed-in frame: a side rail on desktop, a top bar with a sheet on phones. */
 export function AppShell({ user, children }: { user: SessionUser; children: React.ReactNode }) {
@@ -42,7 +43,7 @@ export function AppShell({ user, children }: { user: SessionUser; children: Reac
         <ShellNav items={items} />
         <div className="shell__user">
           <p className="shell__name">
-            {user.firstName} {user.lastName}
+            {displayName(user)}
           </p>
           <p className="shell__role">{t.roles[user.role]}</p>
           <div className="shell__user-actions">
