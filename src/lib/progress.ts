@@ -104,6 +104,7 @@ export function trackCourses(
   const status = pace();
   return {
     ...summary,
+    historicalPending: enrollment.progress.filter((r) => r.isLegacy && r.validationStatus === 'PENDING').length,
     hours,
     ongoing: ongoing.length,
     unspecified,

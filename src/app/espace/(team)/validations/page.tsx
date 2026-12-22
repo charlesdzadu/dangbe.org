@@ -42,8 +42,12 @@ export default async function ValidationsPage({ searchParams }: { searchParams: 
                   <Link href={`/espace/participants/${row.enrollment.id}`} className="link-ink">
                     {displayName(row.enrollment.user)}
                   </Link>{' '}
-                  · {row.course.title}
+                  · {row.course.title}{' '}
+                  {row.isLegacy && <span className="badge badge--muted">Ancien parcours</span>}
                 </span>
+                {row.isLegacy && (
+                  <span className="list__sub">La décision concerne uniquement ce cours de l’ancien parcours.</span>
+                )}
                 <span className="list__sub">
                   {row.competency.nameFr} · {row.course.provider} · {row.enrollment.cohort.name} · {t.submitted} {row.proofSubmittedAt ? formatDate(row.proofSubmittedAt) : '—'}
                   {row.proofUrl ? (

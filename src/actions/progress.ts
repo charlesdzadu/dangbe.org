@@ -13,7 +13,7 @@ import { meetingSchema, progressSchema, validateProofSchema } from '@/lib/valida
 /**
  * A participant declares where they stand on one course. COMPLETED needs a
  * proof link and queues it for validation; a row already VALIDATED is
- * read-only (a mentor must reject it first); stepping back clears the proof.
+ * read-only. Historical declarations cannot be edited by participants.
  */
 export async function upsertCourseProgress(_prev: ActionResult | undefined, formData: FormData): Promise<ActionResult> {
   const user = await requireRole('PARTICIPANT');
@@ -100,12 +100,13 @@ export async function validateProof(_prev: ActionResult | undefined, formData: F
     where: { id: d.courseProgressId },
     include: { course: true, enrollment: { include: { user: true } } },
   });
-  if (!row || row.isLegacy) return { ok: false, formError: 'notFound' };
+  if (!row) return { ok: false, formError: 'notFound' };
   if (row.validationStatus !== 'PENDING' || row.status !== 'COMPLETED') return { ok: false, formError: 'notPending' };
 
   const reviewed = await prisma.$transaction(async (tx) => {
     const changed = await tx.courseProgress.updateMany({
-      where: { id: row.id, isLegacy: false, validationStatus: 'PENDING', updatedAt: row.updatedAt },
+      // A pending proof stays attached to its original course, including after archival.
+      where: { id: row.id, isLegacy: row.isLegacy, status: 'COMPLETED', validationStatus: 'PENDING', updatedAt: row.updatedAt },
       data: { validationStatus: d.decision, validatedById: actor.id, validatedAt: new Date(), validationNote: d.note ?? null },
     });
     if (!changed.count) return false;
@@ -114,7 +115,7 @@ export async function validateProof(_prev: ActionResult | undefined, formData: F
       actorId: actor.id,
       enrollmentId: row.enrollmentId,
       subjectUserId: row.enrollment.userId,
-      payload: { courseId: row.courseId, note: d.note ?? null },
+      payload: { courseId: row.courseId, isLegacy: row.isLegacy, note: d.note ?? null },
     });
     return true;
   });
@@ -122,13 +123,14 @@ export async function validateProof(_prev: ActionResult | undefined, formData: F
 
   try {
     const u = row.enrollment.user;
-    const mail = proofValidated({ firstName: u.firstName, courseTitle: row.course.title, decision: d.decision, note: d.note });
+    const mail = proofValidated({ firstName: u.firstName, courseTitle: row.course.title, decision: d.decision, note: d.note, isLegacy: row.isLegacy });
     const outcome = await sendMail({ to: { email: u.email, name: `${u.firstName} ${u.lastName}` }, ...mail, tags: ['proof'] });
     await prisma.activityLog.create({ data: { type: 'EMAIL_SENT', actorId: actor.id, enrollmentId: row.enrollmentId, subjectUserId: u.id, payload: outcome } });
   } catch (error) {
     await prisma.activityLog.create({ data: { type: 'EMAIL_FAILED', actorId: actor.id, enrollmentId: row.enrollmentId, payload: { message: String(error) } } });
   }
 
+  revalidatePath('/espace');
   revalidatePath('/espace/validations');
   revalidatePath(`/espace/participants/${row.enrollmentId}`);
   revalidatePath(`/espace/cohortes/${row.enrollment.cohortId}`);

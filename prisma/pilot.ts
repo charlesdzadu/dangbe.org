@@ -2,80 +2,193 @@ import { Prisma } from '@prisma/client';
 import { PILOT_COHORT, PILOT_COURSES, PILOT_TEMPLATE } from '../src/lib/pilot';
 import { COMPETENCIES, LEGACY_SHORT_ITEMS } from './seed-data';
 
-/** Run in one transaction. Never reuse a shared course or translate one course's proof into another. */
-export async function syncPilot(tx: Prisma.TransactionClient, createIfMissing = false) {
+export class PilotConflict extends Error {}
+
+const legacy = LEGACY_SHORT_ITEMS.map(([competency, slug]) => ({
+  competency,
+  slug,
+  isRequired: true,
+}));
+const curriculum = PILOT_COURSES.map(({ competency, isRequired, ...course }, sortOrder) => {
+  const skill = COMPETENCIES.find((c) => c.slug === competency);
+  if (!skill) throw new PilotConflict('Compétence inconnue dans le programme.');
+  return { course, skill, sortOrder, isRequired };
+});
+
+const itemSelect = {
+  course: { select: { slug: true } },
+  competency: { select: { slug: true } },
+  isRequired: true,
+  sortOrder: true,
+} as const;
+
+type Item = Prisma.PathwayTemplateItemGetPayload<{ select: typeof itemSelect }>;
+
+function matchesItem(item: Item, historical: boolean) {
+  const slug = item.course.slug;
+  const list = historical ? legacy : PILOT_COURSES;
+  const index = list.findIndex((c) => c.slug === slug);
+  const expected = list[index];
+  return (
+    expected &&
+    expected.competency === item.competency.slug &&
+    expected.isRequired === item.isRequired &&
+    item.sortOrder === index
+  );
+}
+
+/** All compatibility checks are reads. The writer uses the same transaction and snapshot. */
+export async function inspectPilot(tx: Prisma.TransactionClient, createIfMissing = false) {
   const existing = await tx.cohort.findUnique({
     where: { slug: PILOT_COHORT },
-    include: { pathwayTemplate: true },
+    include: { pathwayTemplate: { include: { items: { select: itemSelect } } } },
   });
-  if (!existing && !createIfMissing) throw new Error('Cohorte pilote introuvable.');
-  if (
-    existing &&
-    (existing.pathwayType !== 'SHORT' ||
-      !['parcours-court', PILOT_TEMPLATE].includes(existing.pathwayTemplate.slug))
-  ) {
-    throw new Error('Le pilote utilise un modèle personnalisé. Aucune modification.');
+  if (!existing && !createIfMissing) throw new PilotConflict('Cohorte pilote introuvable.');
+  if (existing) {
+    const source = existing.pathwayTemplate;
+    if (
+      existing.pathwayType !== 'SHORT' ||
+      source.type !== 'SHORT' ||
+      !['parcours-court', PILOT_TEMPLATE].includes(source.slug)
+    ) {
+      throw new PilotConflict('Type ou modèle de la cohorte incompatible.');
+    }
+    if (
+      source.slug === 'parcours-court' &&
+      (source.items.length !== legacy.length ||
+        source.items.some((item) => !matchesItem(item, true)))
+    ) {
+      throw new PilotConflict('Le parcours court d’origine a été personnalisé.');
+    }
   }
 
-  const data = {
-    name: 'Pilote · Parcours court de 3 mois',
-    type: 'SHORT' as const,
-    targetWeeks: 12,
-    descriptionFr:
-      '76 h de cours obligatoires, une rencontre mensuelle obligatoire et 23 h facultatives. Environ 7 h par semaine.',
-    isDefault: true,
-  };
-  // Keep the original short template, its items, and the medium and long templates intact.
-  await tx.pathwayTemplate.updateMany({
-    where: { slug: 'parcours-court', type: 'SHORT', isDefault: true },
-    data: { isDefault: false },
-  });
-  const template = await tx.pathwayTemplate.upsert({
+  const destination = await tx.pathwayTemplate.findUnique({
     where: { slug: PILOT_TEMPLATE },
-    create: { slug: PILOT_TEMPLATE, ...data },
-    update: data,
+    include: {
+      items: { select: itemSelect },
+      cohorts: { where: { slug: { not: PILOT_COHORT } }, select: { id: true }, take: 1 },
+    },
   });
+  if (
+    destination &&
+    (destination.type !== 'SHORT' ||
+      !destination.isActive ||
+      destination.targetWeeks !== 12 ||
+      destination.cohorts.length ||
+      destination.items.some((item) => !matchesItem(item, false)))
+  ) {
+    throw new PilotConflict('Le modèle pilote est incompatible, personnalisé ou partagé.');
+  }
+
+  const resources = await tx.courseResource.findMany({
+    where: { slug: { in: curriculum.map((c) => c.course.slug) } },
+    include: {
+      pathwayItems: {
+        where: { template: { slug: { not: PILOT_TEMPLATE } } },
+        select: { id: true },
+        take: 1,
+      },
+      progress: {
+        where: { enrollment: { cohort: { slug: { not: PILOT_COHORT } } } },
+        select: { id: true },
+        take: 1,
+      },
+    },
+  });
+  for (const resource of resources) {
+    const expected = curriculum.find((c) => c.course.slug === resource.slug)?.course;
+    if (
+      !expected ||
+      !resource.isActive ||
+      resource.pathwayItems.length ||
+      resource.progress.length ||
+      Object.entries(expected).some(
+        ([field, value]) => resource[field as keyof typeof expected] !== value,
+      )
+    ) {
+      throw new PilotConflict('Une ressource du pilote est incompatible ou partagée.');
+    }
+  }
+  if (
+    await tx.competency.count({
+      where: { slug: { in: curriculum.map((c) => c.skill.slug) }, isActive: false },
+    })
+  )
+    throw new PilotConflict('Une compétence du pilote est désactivée.');
+
+  const enrollments = await tx.enrollment.findMany({
+    where: { cohort: { slug: PILOT_COHORT } },
+    select: { id: true, pilotMeetings: true },
+  });
+  const rows = await tx.courseProgress.findMany({
+    where: { enrollment: { cohort: { slug: PILOT_COHORT } } },
+    select: {
+      ...itemSelect,
+      isLegacy: true,
+      status: true,
+      progressPercent: true,
+      validationStatus: true,
+      proofType: true,
+      proofUrl: true,
+    },
+  });
+  let pendingHistory = 0;
+  for (const row of rows) {
+    const historical = legacy.some((c) => c.slug === row.course.slug);
+    if (!matchesItem(row, historical) || (row.isLegacy && !historical)) {
+      throw new PilotConflict('Une progression ne correspond à aucun cours attendu.');
+    }
+    if (row.validationStatus === 'PENDING') {
+      if (
+        row.status !== 'COMPLETED' ||
+        row.proofType !== 'LINK' ||
+        !row.proofUrl ||
+        !/^https:\/\/\S+$/i.test(row.proofUrl) ||
+        !URL.canParse(row.proofUrl)
+      ) {
+        throw new PilotConflict('Une preuve en attente ne peut pas être examinée.');
+      }
+      if (historical) pendingHistory++;
+    }
+  }
+  return { existing, destination, enrollments, pendingHistory };
+}
+
+/** Only add missing assignments. A historical submission always keeps its original course. */
+export async function syncPilot(tx: Prisma.TransactionClient, createIfMissing = false) {
+  const { existing, destination, enrollments, pendingHistory } = await inspectPilot(
+    tx,
+    createIfMissing,
+  );
+  const template =
+    destination ??
+    (await tx.pathwayTemplate.create({
+      data: {
+        slug: PILOT_TEMPLATE,
+        name: 'Pilote · Parcours court de 3 mois',
+        type: 'SHORT',
+        targetWeeks: 12,
+        descriptionFr:
+          '76 h de cours obligatoires, une rencontre mensuelle obligatoire et 23 h facultatives. Environ 7 h par semaine.',
+        isDefault: false,
+      },
+    }));
   const items: Pick<
     Prisma.CourseProgressCreateManyInput,
     'courseId' | 'competencyId' | 'sortOrder' | 'isRequired'
   >[] = [];
-  for (const [sortOrder, course] of PILOT_COURSES.entries()) {
-    const {
-      competency,
-      isRequired,
-      slug,
-      title,
-      provider,
-      url,
-      language,
-      estimatedHours,
-      description,
-      hasCertificate,
-      certificateIsFree,
-    } = course;
-    const seed = COMPETENCIES.find((c) => c.slug === competency);
-    if (!seed) throw new Error('Compétence inconnue');
-    const skill = await tx.competency.upsert({
-      where: { slug: competency },
+  for (const { course, skill, sortOrder, isRequired } of curriculum) {
+    const competency = await tx.competency.upsert({
+      where: { slug: skill.slug },
       update: {},
-      create: { ...seed, sortOrder: COMPETENCIES.indexOf(seed) },
+      create: { ...skill, sortOrder: COMPETENCIES.indexOf(skill) },
     });
-    const fields = {
-      title,
-      provider,
-      url,
-      language,
-      estimatedHours,
-      description,
-      hasCertificate,
-      certificateIsFree,
-    };
     const resource = await tx.courseResource.upsert({
-      where: { slug },
-      create: { slug, ...fields },
-      update: fields,
+      where: { slug: course.slug },
+      create: course,
+      update: {},
     });
-    const pair = { competencyId: skill.id, courseId: resource.id };
+    const pair = { competencyId: competency.id, courseId: resource.id };
     await tx.competencyCourse.upsert({
       where: { competencyId_courseId: pair },
       create: pair,
@@ -85,48 +198,39 @@ export async function syncPilot(tx: Prisma.TransactionClient, createIfMissing = 
     await tx.pathwayTemplateItem.upsert({
       where: { templateId_courseId: { templateId: template.id, courseId: resource.id } },
       create: { templateId: template.id, ...item },
-      update: item,
+      update: {},
     });
     items.push(item);
   }
-  if (
-    (await tx.pathwayTemplateItem.count({ where: { templateId: template.id } })) !== items.length
-  ) {
-    throw new Error('Le modèle pilote comporte des ajouts personnalisés. Aucune modification.');
-  }
 
-  const cohort = existing
-    ? await tx.cohort.update({
-        where: { id: existing.id },
-        data: { pathwayTemplateId: template.id },
-      })
-    : await tx.cohort.create({
-        data: {
-          slug: PILOT_COHORT,
-          name: 'Cohorte pilote 2026',
-          pathwayType: 'SHORT',
-          pathwayTemplateId: template.id,
-          startDate: new Date('2026-11-02T00:00:00Z'),
-          endDate: new Date('2027-01-31T00:00:00Z'),
-          status: 'PLANNED',
-          description:
-            'La première promotion : suivi rapproché, retours attendus sur chaque cours.',
-        },
-      });
-  const enrollments = await tx.enrollment.findMany({
-    where: { cohortId: cohort.id },
-    select: { id: true },
-  });
-  // Only the seven superseded resources. Avoid changing updated_at, an existing proof or its dates.
+  let cohort = existing && { id: existing.id, slug: existing.slug, name: existing.name };
+  if (!cohort) {
+    // Only the initial seed opts into creating the pilot.
+    cohort = await tx.cohort.create({
+      data: {
+        slug: PILOT_COHORT,
+        name: 'Cohorte pilote 2026',
+        pathwayType: 'SHORT',
+        pathwayTemplateId: template.id,
+        startDate: new Date('2026-11-02T00:00:00Z'),
+        endDate: new Date('2027-01-31T00:00:00Z'),
+        status: 'PLANNED',
+        description: 'La première promotion : suivi rapproché, retours attendus sur chaque cours.',
+      },
+    });
+  } else if (existing?.pathwayTemplateId !== template.id) {
+    await tx.cohort.update({ where: { id: cohort.id }, data: { pathwayTemplateId: template.id } });
+  }
+  // Preserve the declaration timestamp, proof, review and all original IDs.
   const archived = await tx.$executeRaw`
     UPDATE course_progress p SET is_legacy = true
     FROM enrollments e, course_resources c
     WHERE p.enrollment_id = e.id AND e.cohort_id = ${cohort.id}
-      AND p.course_id = c.id AND c.slug IN (${Prisma.join(LEGACY_SHORT_ITEMS.map(([, slug]) => slug))})
+      AND p.course_id = c.id AND c.slug IN (${Prisma.join(legacy.map((c) => c.slug))})
       AND NOT p.is_legacy`;
   const added = await tx.courseProgress.createMany({
     data: enrollments.flatMap(({ id }) => items.map((item) => ({ enrollmentId: id, ...item }))),
     skipDuplicates: true,
   });
-  return { cohort, template, archived, added: added.count };
+  return { cohort, template, archived, added: added.count, pendingHistory };
 }

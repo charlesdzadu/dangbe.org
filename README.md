@@ -57,7 +57,11 @@ Après connexion, **Mon parcours** ouvre le tableau de bord privé du participan
 
 Le repère compare le temps écoulé entre les dates de la cohorte (fin de journée incluse, heure de Lomé) aux heures déclarées. Une progression sans pourcentage laisse un minimum connu. Le tableau de cohorte et son CSV distinguent la dernière déclaration de la dernière activité, qui inclut les connexions. L’équipe vérifie les preuves manuellement. Il n’y a ni synchronisation externe ni échéance par cours.
 
-Sur une base existante, après migration du schéma et génération du client Prisma, `pnpm db:pilot` synchronise uniquement le pilote `pilote-2026`. La commande installe le modèle dédié, ajoute les cours manquants et classe les sept anciennes ressources dans l’historique en lecture seule. Elle conserve les preuves, les progressions, les dates et les inscriptions. Elle ne crée aucun compte et n’envoie aucun message. Sur une base neuve, `pnpm db:seed` inclut cette synchronisation.
+Sur une base existante, après migration du schéma et génération du client Prisma, `pnpm db:pilot --check` vérifie la compatibilité du pilote dans une transaction en lecture seule. La commande indique le nombre d’inscriptions et de preuves historiques en attente. Elle ne vérifie pas l’identité de la base. Confirmer séparément la cible de production et le point de restauration.
+
+Une fois la nouvelle application en service, `pnpm db:pilot` répète ces contrôles avant toute écriture dans la même transaction que la synchronisation. Si la cohorte est absente, le modèle incompatible, une ressource du pilote partagée ou une preuve en attente inexploitable, la commande s’arrête. Examiner la cause avant de réessayer. Le modèle dédié est affecté à `pilote-2026` sans toucher aux modèles par défaut. Les cours manquants sont ajoutés sans reprise automatique des preuves. Les inscriptions, les dates et les progressions sont conservées. La commande ne crée aucun compte et n’envoie aucun message. Sur une base neuve, `pnpm db:seed` inclut cette synchronisation.
+
+Les sept anciens cours restent en lecture seule pour les participants. Dans **Validations** ou dans l’historique de la fiche participant, les mentors et administrateurs peuvent encore examiner une preuve en attente et consigner une décision sur son cours d’origine. La décision manuelle déclenche la notification habituelle. Le tableau de cohorte et son export distinguent ces preuves du suivi du parcours actuel.
 
 ## Runbook bénévoles
 

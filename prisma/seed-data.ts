@@ -68,6 +68,7 @@ const MEDIUM_ITEMS = [
 const LONG_ITEMS = [...MEDIUM_ITEMS, ['culture-numerique', 'microsoft-digital-literacy']] as const;
 
 export const TEMPLATES: readonly TemplateSeed[] = [
+  { slug: 'parcours-court', name: 'Parcours court', type: 'SHORT', targetWeeks: 12, descriptionFr: 'Un cours par compétence, en français d’abord. Environ 100 heures, soit 8 heures par semaine.', items: LEGACY_SHORT_ITEMS },
   { slug: 'parcours-moyen', name: 'Parcours moyen', type: 'MEDIUM', targetWeeks: 24, descriptionFr: 'Des cours supplémentaires pour approfondir les compétences clés. Quelques heures par semaine.', items: MEDIUM_ITEMS },
   { slug: 'parcours-long', name: 'Parcours long', type: 'LONG', targetWeeks: 40, descriptionFr: 'Un parcours approfondi, sans date butoir.', items: LONG_ITEMS },
 ];

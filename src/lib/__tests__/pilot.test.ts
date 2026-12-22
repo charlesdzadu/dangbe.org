@@ -67,6 +67,7 @@ describe('indicative course pace', () => {
       validated: 1,
       ongoing: 1,
       pending: 1,
+      historicalPending: 1,
       reportedPct: 75,
       approvedPct: 25,
       expectedPct: 50,

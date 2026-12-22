@@ -85,6 +85,9 @@ export default async function CohortPage({ params }: { params: Promise<{ id: str
                       {summary.pending} {summary.pending === 1 ? t.dashboard.pendingOne : t.dashboard.pending}
                     </span>
                   ) : null}
+                  {summary.historicalPending > 0 && (
+                    <span className="badge badge--warn">Ancien parcours · {summary.historicalPending} à examiner</span>
+                  )}
                   {inactive ? <span className="badge badge--danger">{t.dashboard.inactive}</span> : null}
                   {e.user.status !== 'ACTIVE' ? <StatusBadge kind="userStatus" value={e.user.status} /> : <StatusBadge kind="enrollmentStatus" value={e.status} />}
                 </div>

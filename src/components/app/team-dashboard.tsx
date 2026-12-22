@@ -8,7 +8,7 @@ export async function TeamDashboard({ user }: { user: SessionUser }) {
   const inactiveBefore = new Date(Date.now() - INACTIVE_AFTER_DAYS * 24 * 60 * 60 * 1000);
   const [toReview, pendingProofs, inactive, activeCohorts] = await Promise.all([
     prisma.application.count({ where: { status: { in: ['SUBMITTED', 'UNDER_REVIEW'] } } }),
-    prisma.courseProgress.count({ where: { validationStatus: 'PENDING', isLegacy: false } }),
+    prisma.courseProgress.count({ where: { validationStatus: 'PENDING' } }),
     prisma.enrollment.count({
       where: { status: 'ACTIVE', user: { status: 'ACTIVE' }, OR: [{ lastActivityAt: null }, { lastActivityAt: { lt: inactiveBefore } }] },
     }),

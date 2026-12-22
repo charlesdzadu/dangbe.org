@@ -43,10 +43,14 @@ async function main() {
 
   for (const template of TEMPLATES) {
     const { items, ...data } = template;
+    const currentDefault = await prisma.pathwayTemplate.findFirst({
+      where: { type: template.type, isDefault: true },
+      select: { id: true },
+    });
     const row = await prisma.pathwayTemplate.upsert({
       where: { slug: template.slug },
       update: {},
-      create: { ...data, isDefault: true },
+      create: { ...data, isDefault: !currentDefault },
     });
     if (await prisma.pathwayTemplateItem.count({ where: { templateId: row.id } })) continue;
     await prisma.pathwayTemplateItem.createMany({

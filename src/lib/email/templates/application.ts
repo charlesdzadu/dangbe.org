@@ -147,14 +147,17 @@ export function passwordReset(args: { firstName: string; url: string; locale: Lo
   };
 }
 
-export function proofValidated(args: { firstName: string; courseTitle: string; decision: 'VALIDATED' | 'REJECTED'; note?: string | null }) {
+export function proofValidated(args: { firstName: string; courseTitle: string; decision: 'VALIDATED' | 'REJECTED'; note?: string | null; isLegacy?: boolean }) {
   const ok = args.decision === 'VALIDATED';
   const subject = ok ? `Preuve validée : ${args.courseTitle}` : `Preuve à revoir : ${args.courseTitle}`;
   const lines = [
     greeting(args.firstName),
     ok
       ? `Votre preuve pour « ${args.courseTitle} » a été validée. Bravo, continuez.`
-      : `Votre preuve pour « ${args.courseTitle} » n’a pas pu être validée.${args.note ? ` Message de votre mentor : ${args.note}` : ''} Vous pouvez en joindre une nouvelle depuis votre espace.`,
+      : `Votre preuve pour « ${args.courseTitle} » n’a pas pu être validée.${args.note ? ` Message de votre mentor : ${args.note}` : ''}`,
+    ...(args.isLegacy
+      ? ['Cette décision concerne votre ancien parcours. Elle ne modifie pas votre progression actuelle.']
+      : ok ? [] : ['Vous pouvez en joindre une nouvelle depuis votre espace.']),
   ];
   return {
     subject,

@@ -1,4 +1,5 @@
 import type { CSSProperties } from 'react';
+import { ProofDecision } from '@/components/forms/proof-decision';
 import { app } from '@/i18n/app/fr';
 import type { CourseTracking } from '@/lib/progress';
 import type { ProgressRowFull } from '@/lib/queries/participant';
@@ -78,13 +79,20 @@ export function MeetingCount({ count }: { count: number | null }) {
   );
 }
 
-export function CourseHistory({ rows }: { rows: ProgressRowFull[] }) {
+export function CourseHistory({ rows, canReview = false }: { rows: ProgressRowFull[]; canReview?: boolean }) {
   const previous = rows.filter((row) => row.isLegacy);
   if (!previous.length) return null;
+  const pending = previous.filter((row) => row.validationStatus === 'PENDING').length;
   return (
     <details className="panel history">
-      <summary>Historique de l’ancien parcours ({previous.length})</summary>
-      <p className="muted">Cours et preuves conservés en lecture seule, hors du calcul actuel.</p>
+      <summary>
+        Historique de l’ancien parcours ({previous.length}){' '}
+        {pending > 0 && <span className="badge badge--warn">{pending} à examiner</span>}
+      </summary>
+      <p className="muted">
+        Les déclarations sont archivées. L’équipe peut encore examiner les preuves en attente.
+        Les décisions restent sans effet sur le parcours actuel.
+      </p>
       {previous.map((row) => (
         <div key={row.id} className="list__main">
           <span className="list__title">{row.course.title}</span>
@@ -110,6 +118,7 @@ export function CourseHistory({ rows }: { rows: ProgressRowFull[] }) {
             )}
             {row.validationNote && ` · ${row.validationNote}`}
           </span>
+          {canReview && row.validationStatus === 'PENDING' && <ProofDecision id={row.id} />}
         </div>
       ))}
     </details>

@@ -51,7 +51,7 @@ export function groupByCompetency<T extends { competency: { id: string; nameFr: 
 /** The proofs waiting for a human, oldest first; optionally only one mentor's participants. */
 export async function pendingProofs(mentorId?: string) {
   return prisma.courseProgress.findMany({
-    where: { isLegacy: false, validationStatus: 'PENDING', ...(mentorId ? { enrollment: { mentorId } } : {}) },
+    where: { validationStatus: 'PENDING', ...(mentorId ? { enrollment: { mentorId } } : {}) },
     orderBy: { proofSubmittedAt: 'asc' },
     include: {
       course: { select: { title: true, provider: true } },

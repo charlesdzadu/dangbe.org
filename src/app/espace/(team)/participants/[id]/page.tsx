@@ -110,7 +110,7 @@ export default async function ParticipantPage({ params }: { params: Promise<{ id
             </section>
           ))}
 
-          <CourseHistory rows={e.progress} />
+          <CourseHistory rows={e.progress} canReview />
           <section className="panel">
             <h2>{t.activity}</h2>
             <ul className="log">
